@@ -159,7 +159,7 @@ pub struct Work {
     pub until: Option<i64>,
 }
 
-fn encode(work: &Work) -> Result<Compound, AttachmentError> {
+pub fn encode(work: &Work) -> Result<Compound, AttachmentError> {
     let mut c = Compound::new();
     c.insert("job".into(), Tag::String(work.job.as_str().into()));
     if let Some(b) = work.base {
@@ -180,7 +180,7 @@ fn encode(work: &Work) -> Result<Compound, AttachmentError> {
     Ok(c)
 }
 
-fn decode(c: &Compound) -> Result<Work, AttachmentError> {
+pub fn decode(c: &Compound) -> Result<Work, AttachmentError> {
     let pos = |key: &str| match c.get(&key.into()) {
         Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
         _ => None,
@@ -207,44 +207,26 @@ fn decode(c: &Compound) -> Result<Work, AttachmentError> {
     })
 }
 
-pub static WORK: AttachmentType<Work> = AttachmentType {
-    namespace: "occultism",
-    name: "work",
-    default: || Work { size: AREA_SIZES[0].0, ..Work::default() },
-    codec: Some(AttachmentCodec { encode, decode }),
-    copy_on_death: false,
-    sync: false,
-};
+/// A spirit's work before it is given any: the smallest area.
+pub fn new_work() -> Work {
+    Work { size: AREA_SIZES[0].0, ..Work::default() }
+}
 
-/// A foliot's job, sent to the clients that see it: what it looks like.
-pub static LOOK: AttachmentType<String> = AttachmentType {
-    namespace: "occultism",
-    name: "look",
-    default: String::new,
-    codec: Some(AttachmentCodec {
-        encode: |job| {
-            let mut c = Compound::new();
-            c.insert("job".into(), Tag::String(job.as_str().into()));
-            Ok(c)
-        },
-        decode: |c| Ok(game::text(c, "job").unwrap_or_default()),
-    }),
-    copy_on_death: false,
-    sync: true,
-};
+/// A foliot's job as clients receive it.
+pub fn encode_look(job: &String) -> Result<Compound, AttachmentError> {
+    let mut c = Compound::new();
+    c.insert("job".into(), Tag::String(job.as_str().into()));
+    Ok(c)
+}
+
+pub fn decode_look(c: &Compound) -> Result<String, AttachmentError> {
+    Ok(game::text(c, "job").unwrap_or_default())
+}
+
 
 /// The jobs of the foliots this client sees, by entity id.
 pub fn seen_jobs(host: &dyn Host) -> HashMap<u32, String> {
-    let Some(batch) = crate::platform::batch(host.attachment_query(LOOK.namespace, LOOK.name)) else { return HashMap::new() };
-    let Ok(query) = batch.query(&LOOK) else { return HashMap::new() };
-    query
-        .iter()
-        .filter_map(|row| {
-            let row = row.ok()?;
-            let AttachmentHolder::Entity(entity) = row.holder else { return None };
-            Some((entity.id(), row.value.clone()))
-        })
-        .collect()
+    crate::platform::seen_looks(host)
 }
 
 /// The look a spirit of `kind` doing `job` has (`spirit_model::LOOKS`): a foliot's is its job's, a
@@ -338,11 +320,10 @@ impl Workers {
 
     /// `spirit`'s work changed by `edit`: in its Part state, and for its goals.
     fn edit(&self, host: &mut dyn ServerHost, spirit: EntityRef, edit: impl FnOnce(&mut Work)) -> Option<Work> {
-        let work = WorkerPart::edit_state(host, spirit, |_, w| {
+        let work = crate::platform::edit_work(host, spirit, |w| {
             edit(w);
             w.clone()
-        })
-        .ok()?;
+        })?;
         lock(&self.work).insert(spirit.id(), work.clone());
         Some(work)
     }
@@ -352,7 +333,7 @@ impl Workers {
         let Some(spirit) = host.entity(entity) else { return };
         let kind = KINDS.iter().find(|(k, _)| *k == kind).map_or(FOLIOT, |(k, _)| *k);
         lock(&self.kinds).insert(entity, kind);
-        let work = WorkerPart::state(&*host, spirit).unwrap_or_else(|_| (WORK.default)());
+        let work = crate::platform::work(&*host, spirit).unwrap_or_else(new_work);
         lock(&self.work).insert(entity, work);
         if let Some(mob) = host.mob(spirit) {
             for goal in mob.goals(&*host).unwrap_or_default() {
@@ -380,7 +361,7 @@ impl Workers {
         for entity in std::mem::take(&mut *lock(&self.fresh)) {
             let Some(spirit) = host.entity(entity) else { continue };
             // Its work as it is now: a soul gem gives a released spirit its work after it joins.
-            if let Ok(work) = WorkerPart::state(&*host, spirit) {
+            if let Some(work) = crate::platform::work(&*host, spirit) {
                 self.show(host, spirit, &work.job);
                 // A transporter goes through doors (`TransportItemsJob.onInit`).
                 if work.job == TRANSPORTER
@@ -407,10 +388,7 @@ impl Workers {
 
     /// The clients that see `spirit` draw it for `job`.
     fn show(&self, host: &mut dyn ServerHost, spirit: EntityRef, job: &str) {
-        let holder = Holder::Entity(spirit.id());
-        if LOOK.get_existing(host.attachments(), holder).ok().flatten().as_deref() != Some(job) {
-            let _ = LOOK.set(host.attachments(), holder, job.to_string());
-        }
+        crate::platform::show_look(host, spirit, job);
     }
 
     /// The end of a server tick: what the goals asked, done; the crushers' work; where the spirits
@@ -520,7 +498,7 @@ impl Workers {
         let Some((time, per_round)) = trader(job) else { return };
         let Some(entity) = host.entity(spirit) else { return };
         let (Some(living), Some(level), Some(at)) = (host.living(entity), entity.level(&*host), entity.position(&*host)) else { return };
-        let held = living.hand_item(&*host, Hand::Main);
+        let held = crate::platform::hand_item(living, &*host, Hand::Main);
         let item = held.as_ref().map(|h| id(&*host, h).to_string());
         let step = {
             let mut all = lock(&self.trading);
@@ -560,7 +538,7 @@ impl Workers {
             return;
         }
         if let Some(living) = host.living(entity)
-            && let Some(held) = living.hand_item(&*host, Hand::Main)
+            && let Some(held) = crate::platform::hand_item(living, &*host, Hand::Main)
         {
             let _ = living.set_hand_item(host, Hand::Main, None);
             drop_at(host, held, at);
@@ -574,7 +552,7 @@ impl Workers {
     fn crush(&self, host: &mut dyn ServerHost, spirit: u32, job: Job, tier: Tier, recipes: &[logic::CrushingRecipe], now: u64) {
         let Some(entity) = host.entity(spirit) else { return };
         let (Some(living), Some(level), Some(at)) = (host.living(entity), entity.level(&*host), entity.position(&*host)) else { return };
-        let held = living.hand_item(&*host, Hand::Main);
+        let held = crate::platform::hand_item(living, &*host, Hand::Main);
         let item = held.as_ref().map(|h| id(&*host, h).to_string());
         let step = {
             let mut all = lock(&self.crushing);
@@ -608,7 +586,7 @@ impl Workers {
         let mut nbt = Compound::new();
         nbt.insert("Item".into(), Tag::Compound(item));
         nbt.insert("PickupDelay".into(), Tag::Short(DROP_PICKUP_DELAY));
-        if let Some(dropped) = host.summon(dim, "minecraft:item", [at[0], at[1] + 0.5, at[2]], nbt) {
+        if let Some(dropped) = crate::platform::summon(host, dim, "minecraft:item", [at[0], at[1] + 0.5, at[2]], nbt) {
             lock(&self.dropped).insert(dropped, now);
         }
     }
@@ -621,8 +599,8 @@ impl Workers {
     fn pickup(&self, host: &mut dyn ServerHost, spirit: u32, item: u32) {
         let (Some(spirit), Some(item)) = (host.entity(spirit), host.entity(item)) else { return };
         let (Some(living), Some(dropped)) = (host.living(spirit), host.item_entity(item)) else { return };
-        let Some(lying) = dropped.stack(&*host) else { return };
-        let held = living.hand_item(&*host, Hand::Main);
+        let Some(lying) = crate::platform::dropped_stack(dropped, &*host) else { return };
+        let held = crate::platform::hand_item(living, &*host, Hand::Main);
         let max = game::item(&*host, id(&*host, &lying)).and_then(|k| host.max_stack_size(k)).unwrap_or(64);
         let (taken, now_held) = match held {
             None => (lying.count(), lying.clone()),
@@ -639,7 +617,7 @@ impl Workers {
         }
         match lying.shrink(taken) {
             Some(left) => {
-                let _ = dropped.set_stack(host, left);
+                let _ = crate::platform::set_dropped_stack(dropped, host, left);
             }
             None => {
                 item.discard(host);
@@ -651,7 +629,7 @@ impl Workers {
         let Some(work) = self.work(spirit) else { return };
         let Some(entity) = host.entity(spirit) else { return };
         let (Some(living), Some(level)) = (host.living(entity), entity.level(&*host)) else { return };
-        let Some(held) = living.hand_item(&*host, Hand::Main) else { return };
+        let Some(held) = crate::platform::hand_item(living, &*host, Hand::Main) else { return };
         let Some((pos, face)) = work.deposit else { return };
         // No container there any more: the spirit forgets it (`resetTarget`).
         if level.capability(host, &ITEMS, pos, Some(direction(face))).is_none() {
@@ -676,7 +654,7 @@ impl Workers {
         let Some(work) = self.work(spirit) else { return };
         let Some(entity) = host.entity(spirit) else { return };
         let (Some(living), Some(level)) = (host.living(entity), entity.level(&*host)) else { return };
-        if living.hand_item(&*host, Hand::Main).is_some() {
+        if crate::platform::hand_item(living, &*host, Hand::Main).is_some() {
             return;
         }
         let Some((pos, face)) = work.extract else { return };
@@ -735,7 +713,7 @@ impl Workers {
                     queue.push_back([p[0] + dx, p[1] + 1, p[2] + dz]);
                 }
             }
-            let _ = level.destroy_block(host, p, true, None, false);
+            let _ = crate::platform::destroy_block(level, host, p, true, None, false);
             felled += 1;
         }
         lock(&self.stumps).entry(spirit).or_default().extend(stumps);
@@ -746,7 +724,7 @@ impl Workers {
         let Some(stump) = lock(&self.stumps).get_mut(&spirit).and_then(|s| (!s.is_empty()).then(|| s.remove(0))) else { return };
         let Some(entity) = host.entity(spirit) else { return };
         let (Some(living), Some(level)) = (host.living(entity), entity.level(&*host)) else { return };
-        let Some(held) = living.hand_item(&*host, Hand::Main) else { return };
+        let Some(held) = crate::platform::hand_item(living, &*host, Hand::Main) else { return };
         if !item_in_tag(&*host, &held, "minecraft:saplings") || !is_air(&*host, level, stump) || !is_dirt(&*host, level, [stump[0], stump[1] - 1, stump[2]]) {
             return;
         }
@@ -767,7 +745,7 @@ impl Workers {
                     continue;
                 }
                 let Some(young) = block_at(&*host, level, p).and_then(|b| host.block_state_default(b)) else { continue };
-                if level.destroy_block(host, p, true, None, false).is_ok() {
+                if crate::platform::destroy_block(level, host, p, true, None, false) {
                     let _ = level.set_block(host, p, young, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
                 }
             }
@@ -874,7 +852,8 @@ fn drop_at(host: &mut dyn ServerHost, stack: ItemStack, at: [f64; 3]) {
         let mut nbt = Compound::new();
         nbt.insert("Item".into(), Tag::Compound(item));
         nbt.insert("PickupDelay".into(), Tag::Short(40));
-        host.summon(host.dimension(), "minecraft:item", at, nbt);
+        let dimension = host.dimension();
+        crate::platform::summon(host, dimension, "minecraft:item", at, nbt);
     }
 }
 
@@ -883,13 +862,13 @@ pub const CARRIED: &str = "occultism:work";
 
 /// A spirit's work, for a soul gem capturing it.
 pub fn carried(host: &dyn Host, spirit: EntityRef) -> Option<Compound> {
-    encode(&WorkerPart::state_existing(host, spirit).ok()??).ok()
+    encode(&crate::platform::work_existing(host, spirit)?).ok()
 }
 
 /// A spirit let out of a soul gem takes its work back up.
 pub fn restore(host: &mut dyn ServerHost, spirit: EntityRef, carried: &Compound) {
     if let Ok(work) = decode(carried) {
-        let _ = WorkerPart::edit_state(host, spirit, |_, w| *w = work);
+        let _ = crate::platform::edit_work(host, spirit, |w| *w = work);
     }
 }
 
@@ -950,7 +929,7 @@ fn book_job(book: &str) -> Option<&'static str> {
 
 /// The spirit a book calls, if it is in this level.
 fn bound(host: &dyn ServerHost, stack: &ItemStack) -> Option<EntityRef> {
-    host.entity_by_uuid(EntityUuid(calling(stack).spirit?))
+    crate::platform::entity_by_uuid(host, EntityUuid(calling(stack).spirit?))
 }
 
 /// The spirit's name, as the book says it (and the spirit carries it).
@@ -976,12 +955,15 @@ const OUR_GOALS: [&str; 7] = ["HarvestCrops", "PickupItems", "ReplantSapling", "
 
 impl EntityPartState for WorkerPart {
     type Data = Work;
-    const DATA: &'static AttachmentType<Work> = &WORK;
+    fn state_key(&self) -> &AttachmentKey<Work> {
+        crate::platform::work_key()
+    }
 }
 
 #[mod_api::sunrise_part]
 impl EntityPart for WorkerPart {
-    fn register_goals(&self, goals: &mut GoalRegistrar<'_>) {
+    fn register_goals(&self, _host: &mut dyn ServerHost, event: &mut RegisterGoalsEvent<'_, '_>) {
+        let goals = &mut *event.goals;
         // Occultism's jobs add their goals when they start; here every foliot has them all, and
         // each goal works only for its jobs. The janitor's return and pickup are in Occultism's
         // target selector, beside the move goals; here they all drive the navigation, the pickup
@@ -1019,7 +1001,7 @@ fn centre(p: [i32; 3]) -> [f64; 3] {
 /// What the goal's mob holds in its main hand.
 fn held(cx: &GoalContext<'_>) -> Option<ItemStack> {
     let host = cx.host();
-    host.living(cx.mob().entity())?.hand_item(host, Hand::Main)
+    crate::platform::hand_item(host.living(cx.mob().entity())?, host, Hand::Main)
 }
 
 /// Whether a goal looks this tick: one try in ten, and every tenth tick (`executionChance`).
@@ -1069,12 +1051,11 @@ impl PickupItems {
                     && game::item(host, game::id(host, h)).and_then(|k| host.max_stack_size(k)).is_some_and(|m| h.count() < m)
             }
         };
-        level_of(cx)?
-            .entities_in(host, min, max)?
+        crate::platform::entities_in(level_of(cx)?, host, min, max)?
             .into_iter()
             .filter_map(|e| {
                 let item = host.item_entity(e)?;
-                let stack = item.stack(host)?;
+                let stack = crate::platform::dropped_stack(item, host)?;
                 let wanted = match (crusher, &recipes, &trades) {
                     (Some((_, tier)), Some(recipes), _) => {
                         logic::crushable(recipes, game::id(host, &stack), tier) && !self.s.workers.dropped_lately(e.id())
@@ -1116,7 +1097,7 @@ impl Goal for PickupItems {
     /// short of is out of reach: it leaves it be for a while.
     fn can_continue(&mut self, cx: &mut GoalContext<'_>) -> bool {
         let Some(target) = self.target else { return false };
-        if cx.host().item_entity(target).and_then(|i| i.stack(cx.host())).is_none() {
+        if cx.host().item_entity(target).and_then(|i| crate::platform::dropped_stack(i, cx.host())).is_none() {
             return false;
         }
         if cx.mob().is_done(cx.host()) == Some(true) {
@@ -1257,7 +1238,7 @@ fn block_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<BlockKey>
 }
 
 fn block_in(host: &dyn Host, level: LevelRef, pos: [i32; 3], tag: &str) -> bool {
-    block_at(host, level, pos).and_then(|b| host.block_in_tag(b, tag)) == Some(true)
+    block_at(host, level, pos).and_then(|b| crate::platform::block_in_tag(host, b, tag)) == Some(true)
 }
 
 fn is_log(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
@@ -1283,9 +1264,8 @@ fn within_fell(stump: [i32; 3], p: [i32; 3]) -> bool {
 
 /// Whether `stack` is in the item tag `tag`.
 fn item_in_tag(host: &dyn Host, stack: &ItemStack, tag: &str) -> bool {
-    let tags = host.tags();
-    let (Some(key), Some(item)) = (Identifier::parse(tag).ok().and_then(|t| tags.key(&t)), game::item(host, id(host, stack))) else { return false };
-    tags.is_in_tag(item, key) == Some(true)
+    let Some(item) = game::item(host, id(host, stack)) else { return false };
+    crate::platform::item_in_tag(host, item, tag) == Some(true)
 }
 
 /// Whether the log at `stump` carries a tree: up its trunk, sideways where it bends, to leaves
@@ -1324,11 +1304,11 @@ fn standing(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<[f64; 3]>
 fn is_ripe(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
     let Some(block) = block_at(host, level, pos) else { return false };
     let name = game::block_name(host, Some(block));
-    let crop = name == DATURA_CROP || (host.block_in_tag(block, "minecraft:crops") == Some(true) && !name.ends_with("_stem"));
+    let crop = name == DATURA_CROP || (crate::platform::block_in_tag(host, block, "minecraft:crops") == Some(true) && !name.ends_with("_stem"));
     if !crop {
         return false;
     }
-    let Some(max) = host.block_states().definition(block).and_then(|d| d.into_iter().find(|p| p.name == "age")).and_then(|p| p.values.last().cloned()) else { return false };
+    let Some(max) = crate::platform::last_value(host, block, "age") else { return false };
     let state = level.block_state(host, pos).and_then(|s| host.block_state_string(s)).unwrap_or_default();
     state.contains(&format!("age={max}]")) || state.contains(&format!("age={max},"))
 }
@@ -1664,23 +1644,23 @@ impl ItemPart for CallingPart {
     }
 
     /// Whom the book calls, and its mode and work area size.
-    fn tooltip(&self, host: &dyn ClientHost, event: &mut TooltipEvent<'_>) {
+    fn tooltip(&self, host: &dyn ClientHost, event: &mut TooltipEvent<'_, '_>) {
         let settings = calling(event.stack);
         let say = |key: &str| host.translate(key).unwrap_or_else(|| key.to_string());
         if settings.spirit.is_some() {
             let line = say("item.occultism.book_of_calling_foliot.tooltip").replacen("%s", &spirit_name(event.stack), 1);
-            event.lines.push((Text::literal(&line), 0xFFAAAAAA));
+            let _ = event.lines.push((Text::literal(&line), 0xFFAAAAAA));
         }
         let at = |p: [i32; 3]| format!("{}, {}, {}", p[0], p[1], p[2]);
         for (key, place) in [("extract", settings.extract), ("deposit", settings.deposit)] {
             if let Some(p) = place {
                 let line = say(&format!("item.occultism.book_of_calling_foliot.tooltip.{key}")).replacen("%s", &at(p), 1);
-                event.lines.push((Text::literal(&line), 0xFFAAAAAA));
+                let _ = event.lines.push((Text::literal(&line), 0xFFAAAAAA));
             }
         }
         let mode = say(&format!("enum.occultism.book_of_calling.item_mode.{}", modes(id(host, event.stack))[settings.mode]));
         let area = say(&format!("enum.occultism.work_area_size.{}", AREA_SIZES[settings.size].1));
-        event.lines.push((Text::literal(&format!("{}: {mode}", say("gui.occultism.book_of_calling.mode"))), 0xFFAAAAAA));
-        event.lines.push((Text::literal(&format!("{}: {area}", say("gui.occultism.book_of_calling.work_area"))), 0xFFAAAAAA));
+        let _ = event.lines.push((Text::literal(&format!("{}: {mode}", say("gui.occultism.book_of_calling.mode"))), 0xFFAAAAAA));
+        let _ = event.lines.push((Text::literal(&format!("{}: {area}", say("gui.occultism.book_of_calling.work_area"))), 0xFFAAAAAA));
     }
 }

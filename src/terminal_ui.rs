@@ -184,7 +184,7 @@ fn percent(used: u64, of: u64) -> f64 {
 impl Ui {
     /// The Actuator's or wormhole's screen, its slots placed as Occultism's: the store's own slots
     /// stay hidden, the crafting grid and its result under the item area, then the inventory.
-    pub fn screen(&self) -> Screen {
+    pub fn screen(&self) -> crate::platform::Screen {
         let rows = lock(&self.state).view.rows();
         let top = menu_top(rows);
         let mut slots = vec![None; vault::CONTAINER_SLOTS];
@@ -192,7 +192,7 @@ impl Ui {
             slots[slot] = Some(crate::platform::slot([CRAFT_GRID[0] + 18.0 * (i % 3) as f32, top + CRAFT_GRID[1] + 18.0 * (i / 3) as f32]));
         }
         slots[vault::RESULT] = Some(crate::platform::slot([CRAFT_RESULT[0], top + CRAFT_RESULT[1]]));
-        Screen {
+        crate::platform::Screen {
             width: WIDTH,
             height: height(rows, true),
             slots,

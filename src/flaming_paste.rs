@@ -70,7 +70,7 @@ fn light(host: &mut dyn ServerHost, level: LevelRef, clicked: [i32; 3]) -> bool 
         && level.block_property(&*host, clicked, "lit").as_deref() == Some("false")
         && level.block_property(&*host, clicked, "waterlogged").as_deref() != Some("true")
     {
-        host.set_block_property(clicked, "lit", "true");
+        crate::platform::set_block_property(host, clicked, "lit", "true");
         crate::platform::play_sound(host, level, "minecraft:item.flintandsteel.use", centre, SoundSource::Blocks, 0.8, 1.0);
         return true;
     }

@@ -75,12 +75,12 @@ impl SpiritFire {
     pub fn light(&self, host: &mut dyn ServerHost, dimension: &str, clicked: [i32; 3], face: [i32; 3], player: u128, hand: Hand) -> bool {
         let Some(level) = host.level(dimension) else { return false };
         let centre = clicked.map(|c| f64::from(c) + 0.5);
-        let entities = level.entities_in(&*host, centre.map(|c| c - 1.0), centre.map(|c| c + 1.0)).unwrap_or_default();
+        let entities = crate::platform::entities_in(level, &*host, centre.map(|c| c - 1.0), centre.map(|c| c + 1.0)).unwrap_or_default();
         let fruit: Vec<EntityRef> = entities
             .into_iter()
             .filter(|e| {
                 host.item_entity(*e)
-                    .and_then(|i| i.stack(&*host))
+                    .and_then(|i| crate::platform::dropped_stack(i, &*host))
                     .is_some_and(|s| self.is_starter(&*host, id(&*host, &s)))
             })
             .collect();
@@ -95,7 +95,7 @@ impl SpiritFire {
             e.discard(host);
         }
         let Some(living) = game::living(&*host, player) else { return true };
-        let held = living.hand_item(&*host, hand);
+        let held = crate::platform::hand_item(living, &*host, hand);
         if held.as_ref().is_some_and(|s| id(&*host, s) == "minecraft:flint_and_steel") {
             let slot = if hand == Hand::Main { EquipmentSlot::MainHand } else { EquipmentSlot::OffHand };
             living.hurt_and_break(host, slot, 1);
@@ -121,7 +121,7 @@ impl SpiritFire {
     /// An item in spirit fire turns, the whole stack, each into the recipe's count.
     fn burn(&self, host: &mut dyn ServerHost, dimension: &str, entity: EntityRef) {
         let Some(item) = host.item_entity(entity) else { return };
-        let Some(stack) = item.stack(&*host) else { return };
+        let Some(stack) = crate::platform::dropped_stack(item, &*host) else { return };
         let recipes = self.recipes(&*host);
         let Some(recipe) = fire::recipe_for(&recipes, id(&*host, &stack)) else { return };
         let Some(max) = game::item(&*host, &recipe.result).and_then(|k| host.max_stack_size(k)) else { return };
@@ -130,10 +130,10 @@ impl SpiritFire {
         for (n, size) in stacks.into_iter().enumerate() {
             if n == 0 {
                 if let Some(turned) = game::stack(&*host, &recipe.result, size) {
-                    let _ = item.set_stack(host, turned);
+                    let _ = crate::platform::set_dropped_stack(item, host, turned);
                 }
             } else if let Some(at) = at {
-                host.summon(dimension, "minecraft:item", at, item_nbt(&recipe.result, size));
+                crate::platform::summon(host, dimension, "minecraft:item", at, item_nbt(&recipe.result, size));
             }
         }
     }

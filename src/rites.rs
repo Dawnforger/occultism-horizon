@@ -214,8 +214,8 @@ pub struct Sight {
 pub fn sight(host: &dyn Host, player: u128) -> Sight {
     let Some(living) = game::living(host, player) else { return Sight::default() };
     Sight {
-        third_eye: living.effects(host).unwrap_or_default().iter().any(|e| e.id.id(host) == THIRD_EYE),
-        goggles: living.equipment(host, EquipmentSlot::Head).is_some_and(|s| id(&*host, &s) == GOGGLES),
+        third_eye: crate::platform::effects(living, host).unwrap_or_default().iter().any(|e| crate::platform::effect_name(host, e.id) == THIRD_EYE),
+        goggles: crate::platform::equipment(living, host, EquipmentSlot::Head).is_some_and(|s| id(&*host, &s) == GOGGLES),
     }
 }
 
@@ -236,7 +236,7 @@ impl Rites {
         if let Some(p) = cache.as_ref() {
             return p.clone();
         }
-        let file = Identifier::parse(PENTACLES).ok().and_then(|id| host.resource(PackType::ServerData, &id));
+        let file = Identifier::parse(PENTACLES).ok().and_then(|id| crate::platform::resource(host, PackType::ServerData, &id));
         let parsed = Arc::new(file.map(|b| parse_pentacles(&b)).unwrap_or_default());
         *cache = Some(parsed.clone());
         parsed
@@ -289,13 +289,13 @@ impl Rites {
         }
         if here == crate::fire::SPIRIT_FIRE {
             if may_build && !eldritch {
-                host.set_block_property(clicked, "color", colour);
+                crate::platform::set_block_property(host, clicked, "color", colour);
             }
             return true;
         }
         if here == glyph {
             let current = level.block_property(&*host, clicked, "sign").and_then(|s| s.parse().ok());
-            host.set_block_property(clicked, "sign", &ritual::glyph_sign(0, current).to_string());
+            crate::platform::set_block_property(host, clicked, "sign", &ritual::glyph_sign(0, current).to_string());
             return true;
         }
         let sturdy = level.block_face_sturdy(&*host, clicked, BlockFace::Up, SupportType::Full) == Some(true);
@@ -400,7 +400,7 @@ impl Rites {
             let Some(level) = host.level(dimension) else { continue };
             // The stack goes in as it is: a repair's worn tool, a named book, an Actuator's store.
             let Some(one) = offer.resource.to_stack(1) else { continue };
-            let in_hand = game::living(&*host, player).and_then(|l| l.hand_item(&*host, offer.hand)).is_some_and(|h| ItemResource::of(&h) == offer.resource);
+            let in_hand = game::living(&*host, player).and_then(|l| crate::platform::hand_item(l, &*host, offer.hand)).is_some_and(|h| ItemResource::of(&h) == offer.resource);
             let slot = if in_hand {
                 None
             } else {
@@ -421,7 +421,7 @@ impl Rites {
                 }
                 Some((items, i)) => {
                     if host.player(player).and_then(|p| p.is_creative(&*host)) != Some(true) {
-                        let _ = host.transaction(|host, tx| Ok::<u32, ()>(items.extract(host, tx, i, &offer.resource, 1)));
+                        let _ = host.transaction(|host, tx| Ok::<u32, ()>(crate::platform::extract_at(&*items, host, tx, i, &offer.resource, 1)));
                     }
                 }
             }
@@ -504,7 +504,7 @@ impl Rites {
             }
             return Some(summoned);
         }
-        let summoned = host.summon(&dim, kind, at, nbt)?;
+        let summoned = crate::platform::summon(host, &dim, kind, at, nbt)?;
         let Some(helper) = crate::spirits::helper(kind) else { return Some(summoned) };
         if !mobs_spawn(host, level) {
             return Some(summoned);
@@ -520,7 +520,7 @@ impl Rites {
             let p = [f64::from(pos[0]) + spread(game::roll(&self.rng)), f64::from(pos[1]) + 1.5, f64::from(pos[2]) + spread(game::roll(&self.rng))];
             let mut nbt = Compound::new();
             nbt.insert("Rotation".into(), Tag::List(vec![Tag::Float(((game::roll(&self.rng) % 360) as f32).to_bits()), Tag::Float(0f32.to_bits())]));
-            host.summon(&dim, helper, p, nbt);
+            crate::platform::summon(host, &dim, helper, p, nbt);
         }
         Some(summoned)
     }
@@ -691,7 +691,7 @@ impl Rites {
         let pentacles = self.pentacles(&*host);
         for (_, build) in builds {
             let Some(living) = game::living(&*host, player) else { return };
-            let held = living.hand_item(&*host, Hand::Main).map(|s| id(&*host, &s).to_string()).unwrap_or_default();
+            let held = crate::platform::hand_item(living, &*host, Hand::Main).map(|s| id(&*host, &s).to_string()).unwrap_or_default();
             if held != if build.all { SATCHEL_T2 } else { SATCHEL_T1 } {
                 continue;
             }
@@ -766,7 +766,7 @@ impl Rites {
                 if !creative
                     && let Some(resource) = items.resource(host, slot)
                 {
-                    let taken = host.transaction(|host, tx| Ok::<u32, ()>(items.extract(host, tx, slot, &resource, 1))).unwrap_or(0);
+                    let taken = host.transaction(|host, tx| Ok::<u32, ()>(crate::platform::extract_at(&*items, host, tx, slot, &resource, 1))).unwrap_or(0);
                     // A chalk goes back a use more worn, until its last; an eldritch one unworn.
                     if glyph
                         && taken == 1
@@ -806,7 +806,7 @@ impl Rites {
         let Some(player) = host.players().acting_player().map(PlayerRef::uuid) else { return };
         let name = crate::network::spirit_name(game::roll(&self.rng));
         let place = ItemPlace::PlayerSlot { player, slot };
-        let _ = host.transaction(|host, tx| if crate::platform::edited(place.edit(host, tx, |s| set_spirit_name(s, &name))) { Ok(()) } else { Err(()) });
+        let _ = host.transaction(|host, tx| if crate::platform::set_component(&place, host, tx, ritual::SPIRIT_COMPONENT, Tag::String(name.as_str().into())) { Ok(()) } else { Err(()) });
     }
 
     /// A running ritual's particles (`GoldenSacrificialBowlBlockEntity.tick`): while it waits for its
@@ -845,7 +845,7 @@ impl Rites {
 
     /// A sacrificial bowl's tick: remember what it holds, and who put it in. A player's offer marks
     /// the item as theirs; anything else that changes it (a hopper, a ritual taking it) unmarks it.
-    fn bowl_tick(&self, host: &dyn Host, pos: [i32; 3], entity: &mut ModBlockEntityView<'_>) {
+    fn bowl_tick(&self, host: &dyn Host, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) {
         let item = entity.items.first().cloned().flatten().map(|s| id(&*host, &s).to_string());
         let key = (host.dimension().to_string(), pos);
         let nbt = &mut entity.nbt;
@@ -873,7 +873,7 @@ impl Rites {
 
     /// A golden bowl's tick: start a pending ritual, or run the one under way. A ritual with an
     /// effect that finished: its effect and caster, for the glue that does it.
-    fn golden_tick(&self, host: &mut dyn ServerHost, pos: [i32; 3], entity: &mut ModBlockEntityView<'_>, speed: u32) -> Option<(String, u128)> {
+    fn golden_tick(&self, host: &mut dyn ServerHost, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>, speed: u32) -> Option<(String, u128)> {
         let level = host.level(host.dimension())?;
         let key = (level.dimension_id().to_string(), pos);
         let item = entity.items.first().cloned().flatten().map(|s| id(&*host, &s).to_string());
@@ -1094,49 +1094,59 @@ pub fn container() -> ModContainer {
 
 #[mod_api::sunrise_part]
 impl BlockPart for BowlPart {
-    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
-        let golden = golden_speed(game::block_name(&*host, Some(event.state.block()))).is_some();
-        self.0.rites.use_bowl(host, event.click, golden)
+    fn use_item_on(&self, host: HostSide, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
+        match host {
+            HostSide::Server(host) => self.use_bowl(host, event.state, event.click),
+            HostSide::Client(_) => Some(InteractionResult::Success),
+        }
     }
-
-    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
-        let golden = golden_speed(game::block_name(&*host, Some(event.state.block()))).is_some();
-        self.0.rites.use_bowl(host, event.click, golden)
+    
+    fn use_without_item(&self, host: HostSide, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        match host {
+            HostSide::Server(host) => self.use_bowl(host, event.state, event.click),
+            // An empty hand on an empty bowl does nothing on the server either.
+            HostSide::Client(_) => None,
+        }
     }
 }
 
-#[mod_api::sunrise_part]
-impl BlockEntityPart for BowlPart {
-    fn block_entity_ticks(&self, _host: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
-        event.ticks = true;
+impl BowlPart {
+    fn use_bowl(&self, host: &mut dyn ServerHost, state: BlockState, click: &BlockClick<'_>) -> Option<InteractionResult> {
+        let golden = golden_speed(game::block_name(&*host, Some(state.block()))).is_some();
+        self.0.rites.use_bowl(host, click, golden)
     }
 
-    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
-        let pos = event.pos;
+    fn tick(&self, host: &mut dyn ServerHost, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) {
         // Both bowls share one block entity type: the block tells them apart.
         let speed = host.level(host.dimension()).and_then(|l| golden_speed(block(&*host, l, pos)));
         if let Some(speed) = speed {
-            if let Some((effect, caster)) = self.0.rites.golden_tick(host, pos, &mut event.entity, speed)
+            if let Some((effect, caster)) = self.0.rites.golden_tick(host, pos, entity, speed)
                 && effect == ritual::RECALL_STORAGE
             {
                 self.0.recall(host, pos, caster);
             }
         } else {
-            self.0.rites.bowl_tick(&*host, pos, &mut event.entity);
+            self.0.rites.bowl_tick(&*host, pos, entity);
         }
         // Clients draw the bowl's item, turning faster while a ritual runs.
-        let entity = &mut *event.entity;
         let active = entity.nbt.get(&"ritual".into()).is_some();
         let now = shown(&*host, entity.items.first().and_then(Option::as_ref), active);
         show(host, pos, &mut entity.nbt, now);
     }
+}
+
+#[mod_api::sunrise_part]
+impl BlockEntityPart for BowlPart {
+    fn block_entity_tick(&self, event: &mut BlockEntityTickEvent<'_>) {
+        crate::platform::with_block_entity(&mut event.subject, |host, pos, entity| self.tick(host, pos, entity));
+    }
 
     fn block_entity_update_tag(&self, event: &mut BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
-        Some(shown_tag(event.entity))
+        Some(shown_tag(crate::platform::saved(&event.entity)))
     }
 
     fn block_entity_submit(&self, host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
-        draw_shown(host, event.pos, event.entity, &mut *event.draw);
+        draw_shown(host, event.pos, crate::platform::saved(&event.entity), &mut *event.draw);
     }
 }
 
@@ -1152,22 +1162,22 @@ fn shown(host: &dyn Host, item: Option<&ItemStack>, active: bool) -> Compound {
 fn show(host: &mut dyn ServerHost, pos: [i32; 3], nbt: &mut Compound, now: Compound) {
     if nbt.get(&"shown".into()) != Some(&Tag::Compound(now.clone())) {
         nbt.insert("shown".into(), Tag::Compound(now));
-        host.block_entity_sync(pos);
+        crate::platform::sync(host, pos);
     }
 }
 
 /// The `shown` field a client copy of a bowl has, for its update tag.
-fn shown_tag(entity: &ModBlockEntity) -> Compound {
+fn shown_tag(saved: &Compound) -> Compound {
     let mut tag = Compound::new();
-    if let Some(shown) = entity.nbt.get(&"shown".into()) {
+    if let Some(shown) = saved.get(&"shown".into()) {
         tag.insert("shown".into(), shown.clone());
     }
     tag
 }
 
 /// The item in a bowl, from its `shown` field: turning slowly, rising and faster in a ritual.
-fn draw_shown(host: &dyn ClientHost, pos: [i32; 3], entity: &ModBlockEntity, draw: &mut dyn BlockEntityDrawContext) {
-    let Some(Tag::Compound(shown)) = entity.nbt.get(&"shown".into()) else { return };
+fn draw_shown(host: &dyn ClientHost, pos: [i32; 3], saved: &Compound, draw: &mut dyn BlockEntityDrawContext) {
+    let Some(Tag::Compound(shown)) = saved.get(&"shown".into()) else { return };
     let Some(core) = game::text(shown, "core").filter(|c| !c.is_empty()) else { return };
     let Some(stack) = game::stack(&*host, &core, 1) else { return };
     let active = matches!(shown.get(&"active".into()), Some(Tag::Byte(1)));
@@ -1208,7 +1218,9 @@ pub struct BookPart(pub Arc<crate::State>);
 #[mod_api::sunrise_part]
 impl ItemPart for BookPart {
     fn inventory_tick(&self, host: &mut dyn ServerHost, event: &mut InventoryTickEvent<'_>) {
-        self.0.rites.name_book(host, event.stack, event.slot);
+        if let Some(stack) = crate::platform::ticking_stack(host, event) {
+            self.0.rites.name_book(host, &stack, event.slot);
+        }
     }
 }
 

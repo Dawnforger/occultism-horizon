@@ -1,6 +1,6 @@
 id = "occultism"
 name = "Occultism"
-version = "0.13.1-alpha.1"
+version = "0.13.2-alpha.1"
 description = "An unofficial alpha port to Sunrise of Occultism by KliKli (https://github.com/klikli-dev), with their permission: ritual circles, spirits and their jobs, possessed creatures, the guide book, dimensional storage and the mineshaft. About 52.5% of Occultism is ported so far."
 authors = ["KliKli (https://github.com/klikli-dev), Occultism's creator", "Dawnforger (Sunrise port)"]
 api = "0.2"
@@ -10,5 +10,5 @@ capabilities = ["registries"]
 # The Sunrise build this is made for (written by tools/make_sunrise.py from mod/horizon-mod.toml).
 [native]
 game = "26.3"
-sunrise = "94256510f74e6843754e0a93fd9e4da7e45b1056"
+sunrise = "814d486a73389a36d02a4e5b1e04e43edd13a439"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

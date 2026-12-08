@@ -387,49 +387,47 @@ fn draw_map(host: &dyn ClientHost, draw: &mut dyn DrawContext, screen: &ScreenVi
     ];
     let at = |e: &Value| [origin[0] + e["x"].as_f64().unwrap_or(0.0) as f32 * NODE_STEP, origin[1] + e["y"].as_f64().unwrap_or(0.0) as f32 * NODE_STEP];
     let clip = [window[0], window[1] + 16.0, w, h - 16.0];
-    let clipped = draw.push_clip(clip).is_ok();
-    // Lines first, from each entry to those it follows.
-    for e in list {
-        let to = at(e);
-        for p in e["parents"].as_array().into_iter().flatten() {
-            if let Some(parent) = list.iter().find(|x| x["id"] == *p) {
-                let from = at(parent);
-                let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-                let len = (dx * dx + dy * dy).sqrt().max(0.001);
-                let (nx, ny) = (-dy / len, dx / len);
-                draw.quad([[from[0] + nx, from[1] + ny], [to[0] + nx, to[1] + ny], [to[0] - nx, to[1] - ny], [from[0] - nx, from[1] - ny]], LINE);
+    crate::platform::clipped(draw, clip, &mut |draw: &mut dyn DrawContext| {
+        // Lines first, from each entry to those it follows.
+        for e in list {
+            let to = at(e);
+            for p in e["parents"].as_array().into_iter().flatten() {
+                if let Some(parent) = list.iter().find(|x| x["id"] == *p) {
+                    let from = at(parent);
+                    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+                    let len = (dx * dx + dy * dy).sqrt().max(0.001);
+                    let (nx, ny) = (-dy / len, dx / len);
+                    draw.quad([[from[0] + nx, from[1] + ny], [to[0] + nx, to[1] + ny], [to[0] - nx, to[1] - ny], [from[0] - nx, from[1] - ny]], LINE);
+                }
             }
         }
-    }
-    for (n, e) in list.iter().enumerate() {
-        let c = at(e);
-        let r = [c[0] - 13.0, c[1] - 13.0, 26.0, 26.0];
-        let missing = e["missing"].as_bool().unwrap_or(false);
-        let frame_sprite = if missing { "gui/sprites/advancements/task_frame_unobtained" } else { "gui/sprites/advancements/task_frame_obtained" };
-        if !sprite(draw, frame_sprite, [0.0, 0.0, 26.0, 26.0], r) {
-            frame(draw, r, 0xFF6A5A3A, 0xFF1A1A1A);
-        }
-        icon(host, draw, &e["icon"], [c[0] - 8.0, c[1] - 8.0], 16.0);
-        if missing {
-            draw.fill(r, 0x80000000);
-        }
-        if inside(clip, screen.mouse) && inside(r, screen.mouse) {
-            let mut lines = vec![str_of(&e["name"]).to_string()];
-            if !str_of(&e["desc"]).is_empty() {
-                lines.push(str_of(&e["desc"]).to_string());
+        for (n, e) in list.iter().enumerate() {
+            let c = at(e);
+            let r = [c[0] - 13.0, c[1] - 13.0, 26.0, 26.0];
+            let missing = e["missing"].as_bool().unwrap_or(false);
+            let frame_sprite = if missing { "gui/sprites/advancements/task_frame_unobtained" } else { "gui/sprites/advancements/task_frame_obtained" };
+            if !sprite(draw, frame_sprite, [0.0, 0.0, 26.0, 26.0], r) {
+                frame(draw, r, 0xFF6A5A3A, 0xFF1A1A1A);
             }
+            icon(host, draw, &e["icon"], [c[0] - 8.0, c[1] - 8.0], 16.0);
             if missing {
-                lines.push(lang(host, "book.occultism.not_in_port", "Not in this port yet"));
+                draw.fill(r, 0x80000000);
             }
-            *tip = Some(lines);
+            if inside(clip, screen.mouse) && inside(r, screen.mouse) {
+                let mut lines = vec![str_of(&e["name"]).to_string()];
+                if !str_of(&e["desc"]).is_empty() {
+                    lines.push(str_of(&e["desc"]).to_string());
+                }
+                if missing {
+                    lines.push(lang(host, "book.occultism.not_in_port", "Not in this port yet"));
+                }
+                *tip = Some(lines);
+            }
+            if inside(clip, [c[0], c[1]]) {
+                state.hits.push((r, Hit::Entry(cat, n)));
+            }
         }
-        if inside(clip, [c[0], c[1]]) {
-            state.hits.push((r, Hit::Entry(cat, n)));
-        }
-    }
-    if clipped {
-        let _ = draw.pop_clip();
-    }
+    });
 }
 
 /// Text runs laid out in lines `width` wide.
@@ -624,7 +622,7 @@ fn ingredient(host: &dyn ClientHost, state: &mut State, json: &Value) -> Vec<Str
     if let Some(items) = state.ingredients.get(&key) {
         return items.clone();
     }
-    let items = host.recipe_ingredient(&key).ok().flatten().map(|i| i.order).unwrap_or_default();
+    let items = host.recipe_ingredient(&key).ok().flatten().map(|i| i.order.clone()).unwrap_or_default();
     state.ingredients.insert(key, items.clone());
     items
 }
