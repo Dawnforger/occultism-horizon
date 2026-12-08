@@ -91,7 +91,7 @@ impl Mineshafts {
     }
 
     /// A mineshaft's tick: its timer, an operation's results when one finishes, its lamp's wear.
-    fn tick(&self, host: &mut dyn ServerHost, pos: [i32; 3], entity: &mut ModBlockEntityView<'_>) {
+    fn tick(&self, host: &mut dyn ServerHost, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) {
         if entity.items.len() < SLOT_COUNT {
             entity.items.resize(SLOT_COUNT, None);
         }
@@ -146,12 +146,12 @@ impl Mineshafts {
     }
 
     /// Whether the outputs have room for `kinds` new stacks (an empty slot each).
-    fn room(&self, entity: &ModBlockEntityView<'_>, kinds: usize) -> bool {
+    fn room(&self, entity: &crate::platform::BlockEntity<'_>, kinds: usize) -> bool {
         OUTPUTS.filter(|i| entity.items.get(*i).is_none_or(Option::is_none)).count() >= kinds
     }
 
     /// The outputs into the container under the mineshaft, as far as it takes them.
-    fn flush_down(&self, host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], entity: &mut ModBlockEntityView<'_>) {
+    fn flush_down(&self, host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) {
         let below = [pos[0], pos[1] - 1, pos[2]];
         for i in OUTPUTS {
             let Some(stack) = entity.items[i].take() else { continue };
@@ -160,7 +160,7 @@ impl Mineshafts {
     }
 
     /// A result into the container under the mineshaft, else onto its outputs.
-    fn deliver(&self, host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], entity: &mut ModBlockEntityView<'_>, stack: ItemStack) {
+    fn deliver(&self, host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>, stack: ItemStack) {
         let below = [pos[0], pos[1] - 1, pos[2]];
         let Some(left) = game::insert(host, level, below, Direction::Up, stack) else { return };
         let max = host.max_stack_size(left.item()).unwrap_or(64);
@@ -228,15 +228,16 @@ impl BlockPart for ShaftPart {}
 
 #[mod_api::horizon_part]
 impl BlockEntityPart for ShaftPart {
+    // #horizon-begin: Sunrise ticks every block entity with a tick hook, and asks the menu's
+    // screen factory for its screen (sunrise/platform.rs).
     fn block_entity_ticks(&self, _host: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
         event.ticks = true;
     }
 
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
-        self.0.shafts.tick(host, event.pos, &mut event.entity);
+        crate::platform::with_block_entity(host, event.pos, &mut event.entity, |host, pos, entity| self.0.shafts.tick(host, pos, entity));
     }
 
-    // #horizon-begin: Sunrise asks the menu's Part for its screen (sunrise/platform.rs).
     fn screen(&self, _host: &dyn Host, _event: &mut ScreenEvent<'_>) -> Option<Screen> {
         Some(screen())
     }
@@ -244,30 +245,47 @@ impl BlockEntityPart for ShaftPart {
     fn screen_draw(&self, host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw_screen(host, event.data, &mut *event.draw, event.origin);
     }
-    // #horizon-end
 
     fn menu_quick_move(&self, host: &mut dyn ServerHost, event: &mut MenuQuickMoveEvent<'_>) -> Flow {
-        if event.slot < event.container_slots {
-            return Flow::Continue;
-        }
-        let Some(stack) = crate::platform::quick_stack(&mut *event.stack) else { return Flow::Continue };
-        if !is_miner(&*host, stack) {
-            return Flow::Continue;
-        }
-        // A miner shift-clicked from the inventory goes into an empty lamp slot: one of a stack
-        // here; a single lamp by the game's own routing (the hook can't empty the clicked slot).
-        if stack.count() == 1 || event.entity.items.get(SLOT_LAMP).is_some_and(Option::is_some) {
-            return Flow::Continue;
-        }
-        if event.entity.items.len() < SLOT_COUNT {
-            event.entity.items.resize(SLOT_COUNT, None);
-        }
-        let mut one = stack.clone();
-        let _ = one.set_count(1);
-        event.entity.items[SLOT_LAMP] = Some(one);
-        let _ = stack.set_count(stack.count() - 1);
-        Flow::Cancel
+        let (slot, container_slots, stack) = (event.slot, event.container_slots, &mut *event.stack);
+        crate::platform::with_block_entity(host, event.pos, &mut event.entity, |host, _, entity| quick_move(host, slot, container_slots, stack, entity))
+            .unwrap_or(Flow::Continue)
     }
+    // #horizon-end
+    // #sunrise-begin
+    // fn block_entity_tick(&self, event: &mut BlockEntityTickEvent<'_>) {
+    //     crate::platform::with_block_entity(&mut event.subject, |host, pos, entity| self.0.shafts.tick(host, pos, entity));
+    // }
+    //
+    // fn menu_quick_move(&self, event: &mut MenuQuickMoveEvent<'_>) -> Flow {
+    //     let (slot, container_slots, stack) = (event.slot, event.container_slots, &mut *event.stack);
+    //     crate::platform::with_block_entity(&mut event.subject, |host, _, entity| quick_move(host, slot, container_slots, stack, entity))
+    //         .unwrap_or(Flow::Continue)
+    // }
+    // #sunrise-end
+}
+
+/// A miner shift-clicked from the inventory goes into an empty lamp slot: one of a stack here; a
+/// single lamp by the game's own routing (Horizon's hook can't empty the clicked slot).
+fn quick_move(host: &dyn ServerHost, slot: usize, container_slots: usize, stack: &mut crate::platform::QuickStack, entity: &mut crate::platform::BlockEntity<'_>) -> Flow {
+    if slot < container_slots {
+        return Flow::Continue;
+    }
+    let Some(stack) = crate::platform::quick_stack(stack) else { return Flow::Continue };
+    if !is_miner(host, stack) {
+        return Flow::Continue;
+    }
+    if stack.count() == 1 || entity.items.get(SLOT_LAMP).is_some_and(Option::is_some) {
+        return Flow::Continue;
+    }
+    if entity.items.len() < SLOT_COUNT {
+        entity.items.resize(SLOT_COUNT, None);
+    }
+    let mut one = stack.clone();
+    let _ = one.set_count(1);
+    entity.items[SLOT_LAMP] = Some(one);
+    let _ = stack.set_count(stack.count() - 1);
+    Flow::Cancel
 }
 
 /// The mineshaft menu's slots: the lamp slot takes one miner; the outputs take nothing from players.
@@ -286,14 +304,14 @@ impl MenuPart for ShaftMenu {
 }
 
 /// The mineshaft's screen.
-pub fn screen() -> Screen {
+pub fn screen() -> crate::platform::Screen {
     // 176 x 166: the lamp on the left, the progress arrow, a 3 x 3 output.
     let mut slots = vec![None; mining::SLOT_COUNT];
     slots[mining::SLOT_LAMP] = Some(crate::platform::slot([44.0, 35.0]));
     for (n, i) in mining::OUTPUTS.enumerate() {
         slots[i] = Some(crate::platform::slot([98.0 + 18.0 * (n % 3) as f32, 17.0 + 18.0 * (n / 3) as f32]));
     }
-    Screen {
+    crate::platform::Screen {
         width: 176.0,
         height: 166.0,
         slots,

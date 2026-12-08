@@ -22,9 +22,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "mod"
 OUT = ROOT / "mod-sunrise"
-# The Sunrise build this is made for (Nightly 2026-11-20, whose signed SDK it compiles against).
-# Move it forward deliberately, to a Nightly, as horizon-mod.toml's pin.
-SUNRISE = "94256510f74e6843754e0a93fd9e4da7e45b1056"
+# The Sunrise build this is made for (Dev 2026-12-02, whose signed SDK it compiles against).
+# Move it forward deliberately, to a Dev build with an SDK release, as horizon-mod.toml's pin.
+SUNRISE = "814d486a73389a36d02a4e5b1e04e43edd13a439"
 # Kept between runs: the fetched SDK and the build output.
 KEEP = {".sunrise", "target", "Cargo.lock"}
 
@@ -70,22 +70,36 @@ def cargo(text):
 
 def strip_horizon_only(text, what):
     """Drops the lines from `// #horizon-begin` to `// #horizon-end`: hooks only Horizon has, whose
-    Sunrise forms are in sunrise/platform.rs."""
-    out, skipping = [], False
-    for line in text.split("\n"):
+    Sunrise forms are in sunrise/platform.rs or in a `#sunrise` block beside them.
+
+    Uncomments the lines from `// #sunrise-begin` to `// #sunrise-end`: Sunrise's form of the code,
+    kept next to Horizon's as comments, so Horizon's compiler skips it. Each line in one starts
+    `// ` (after its indent), or is blank."""
+    out, block = [], None
+    for n, line in enumerate(text.split("\n"), 1):
         mark = line.strip()
-        if mark.startswith("// #horizon-begin"):
-            if skipping:
-                die(f"{what}: #horizon-begin inside another")
-            skipping = True
-        elif mark.startswith("// #horizon-end"):
-            if not skipping:
-                die(f"{what}: #horizon-end without a begin")
-            skipping = False
-        elif not skipping:
+        if mark.startswith("// #horizon-begin") or mark.startswith("// #sunrise-begin"):
+            if block:
+                die(f"{what}:{n}: a #{block} block inside another")
+            block = "horizon" if "#horizon" in mark else "sunrise"
+        elif mark.startswith("// #horizon-end") or mark.startswith("// #sunrise-end"):
+            if block != ("horizon" if "#horizon" in mark else "sunrise"):
+                die(f"{what}:{n}: {mark} without its begin")
+            block = None
+        elif block == "horizon":
+            continue
+        elif block == "sunrise":
+            indent = line[: len(line) - len(line.lstrip())]
+            if mark == "":
+                out.append("")
+            elif mark == "//" or mark.startswith("// "):
+                out.append(indent + mark[3:])
+            else:
+                die(f"{what}:{n}: a line in a #sunrise block isn't commented out: {line!r}")
+        else:
             out.append(line)
-    if skipping:
-        die(f"{what}: #horizon-begin without an end")
+    if block:
+        die(f"{what}: #{block}-begin without an end")
     return "\n".join(out)
 
 

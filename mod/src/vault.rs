@@ -589,7 +589,7 @@ impl Vault {
         let records = self.all_records(host);
         let carried: Vec<(String, u32)> = host
             .player(caster)
-            .and_then(|p| p.inventory(host))
+            .and_then(|p| crate::platform::inventory(p, host))
             .unwrap_or_default()
             .iter()
             .filter(|s| id(&*host, s) == CORE)
@@ -610,7 +610,7 @@ impl Vault {
     /// Which store a Core anchors, on its first tick: the one it was placed with (woken, or a new
     /// one for a copy of a Core already placed), or a new store for a crafted Core. A Core loaded
     /// from the world keeps its own, unless a copy of it took that store elsewhere.
-    fn anchor(&self, host: &dyn ServerHost, pos: [i32; 3], entity: &mut ModBlockEntityView<'_>) -> (Option<String>, Option<Notice>) {
+    fn anchor(&self, host: &dyn ServerHost, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) -> (Option<String>, Option<Notice>) {
         let here = Anchor { dimension: host.dimension().to_string(), pos };
         let place = (here.dimension.clone(), pos);
         // A store's spirit is named from its id, so a lost record gets its name back.
@@ -752,7 +752,7 @@ impl Vault {
     /// into the store, and its screen's numbers and its projection follow the store. With nothing
     /// waiting it costs a look at a few slots, whatever the store holds. Whether clients must
     /// redraw it (its upgrades changed).
-    pub fn tick(&self, host: &dyn ServerHost, pos: [i32; 3], entity: &mut ModBlockEntityView<'_>) -> (Option<Notice>, bool) {
+    pub fn tick(&self, host: &dyn ServerHost, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) -> (Option<Notice>, bool) {
         let place = (host.dimension().to_string(), pos);
         let known = lock(&self.cores).get(&place).map(|c| c.0.clone());
         let (id, notice) = match known {
@@ -808,7 +808,7 @@ impl Vault {
     /// it, one item waits in its first output slot for the hopper to take (Occultism's storage
     /// controller is an item handler a hopper empties); once the hopper stops, it goes back. With
     /// nothing waiting it costs a look at a few slots, whatever the store holds.
-    fn serve(&self, host: &dyn ServerHost, id: &str, plates: [u8; UPGRADE_SLOTS], pulled: bool, entity: &mut ModBlockEntityView<'_>) {
+    fn serve(&self, host: &dyn ServerHost, id: &str, plates: [u8; UPGRADE_SLOTS], pulled: bool, entity: &mut crate::platform::BlockEntity<'_>) {
         let mut stores = lock(&self.stores);
         let open = self.open(host, &mut stores, id);
         if pulled && entity.items.get(OUTPUTS.start).is_none_or(Option::is_none) {
@@ -882,7 +882,7 @@ impl Vault {
 
     /// A stable wormhole's tick: it links once (from its item, kept in its own data after), then
     /// does what an Actuator does for hoppers and its screen, for its store, while that is awake.
-    pub fn gate_tick(&self, host: &dyn ServerHost, pos: [i32; 3], entity: &mut ModBlockEntityView<'_>) -> bool {
+    pub fn gate_tick(&self, host: &dyn ServerHost, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) -> bool {
         let place = (host.dimension().to_string(), pos);
         if let Some(link) = lock(&self.gates_placed).remove(&place).flatten() {
             entity.nbt.insert("link".into(), Tag::String(link.0.as_str().into()));
@@ -1125,7 +1125,7 @@ impl Vault {
             let Some(item) = resource.to_stack(1).map(|s| id(&*host, &s).to_string()) else { continue };
             // Taken first, so nothing is stored twice; what the store doesn't take goes back.
             let count = items.amount(host, slot);
-            let came = host.transaction(|host, tx| Ok::<u32, ()>(items.extract(host, tx, slot, &resource, count))).unwrap_or(0);
+            let came = host.transaction(|host, tx| Ok::<u32, ()>(crate::platform::extract_at(&*items, host, tx, slot, &resource, count))).unwrap_or(0);
             let Some(stack) = resource.to_stack(came) else { continue };
             let took = if plate_tier(&item).is_some() {
                 let one = resource.to_stack(1);
@@ -1134,7 +1134,7 @@ impl Vault {
                 self.deposit(&*host, player, pos, &stack)
             };
             if let Some(left) = resource.to_stack(came - took.min(came)) {
-                let back = host.transaction(|host, tx| Ok::<u32, ()>(items.insert(host, tx, slot, &resource, left.count()))).unwrap_or(0);
+                let back = host.transaction(|host, tx| Ok::<u32, ()>(crate::platform::insert_at(&*items, host, tx, slot, &resource, left.count()))).unwrap_or(0);
                 if let Some(rest) = resource.to_stack(left.count() - back.min(left.count())) {
                     let _ = game::give(host, player, rest);
                 }
@@ -1152,7 +1152,7 @@ impl Vault {
 
     /// The block's tick: cells of its crafting grid a craft emptied take one more of what they
     /// held, if the store has it. Whether the grid changed.
-    fn refill_grid(&self, host: &dyn ServerHost, pos: [i32; 3], entity: &mut ModBlockEntityView<'_>) -> bool {
+    fn refill_grid(&self, host: &dyn ServerHost, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) -> bool {
         let Some(crafts) = lock(&self.refills).remove(&(host.dimension().to_string(), pos)) else { return false };
         let Some(id) = self.id_under(host, pos) else { return false };
         if entity.items.len() < CONTAINER_SLOTS {
@@ -1178,7 +1178,7 @@ impl Vault {
 
     /// The clear button: what the crafting grid holds goes into the store (past its limits if it
     /// must: nothing is lost).
-    pub fn clear_grid(&self, host: &dyn ServerHost, player: u128, pos: [i32; 3], entity: &mut ModBlockEntityView<'_>) {
+    pub fn clear_grid(&self, host: &dyn ServerHost, player: u128, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) {
         let Some(id) = self.id_under(host, pos) else { return };
         if !self.may_use(host, &id, player) {
             return;
@@ -1197,7 +1197,7 @@ impl Vault {
     }
 
     /// The block's tick: the grid cells shift-clicked go into the store. Whether the grid changed.
-    fn empty_grid_cells(&self, host: &dyn ServerHost, pos: [i32; 3], entity: &mut ModBlockEntityView<'_>) -> bool {
+    fn empty_grid_cells(&self, host: &dyn ServerHost, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) -> bool {
         let Some(moves) = lock(&self.grid_moves).remove(&(host.dimension().to_string(), pos)) else { return false };
         let mut changed = false;
         for (player, slot) in moves {
@@ -1368,60 +1368,75 @@ pub fn gate_facing(face: Direction) -> &'static str {
 
 // Its BlockPart is in src/platform/: the placement hook differs between Horizon and Sunrise.
 
+impl StorePart {
+    fn tick(&self, host: &mut dyn ServerHost, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) {
+        let vault = &self.0.vault;
+        let emptied = vault.empty_grid_cells(&*host, pos, entity);
+        if vault.refill_grid(&*host, pos, entity) || emptied {
+            crate::platform::sync(host, pos);
+        }
+        if block_here(&*host, pos) == WORMHOLE {
+            vault.gate_tick(&*host, pos, entity);
+            return;
+        }
+        let (notice, sync) = vault.tick(&*host, pos, entity);
+        if let Some(notice) = notice {
+            tell(host, notice.player, say(notice.key, &[&notice.name]));
+        }
+        if sync {
+            crate::platform::sync(host, pos);
+        }
+    }
+
+    /// A button of the terminal: an item taken from the store, a plate taken out, or the crafting
+    /// grid cleared, which needs the block entity (an Accessor's terminal has none to clear).
+    pub fn press(&self, host: &mut dyn ServerHost, player: u128, pos: [i32; 3], button: i32, entity: Option<&mut crate::platform::BlockEntity<'_>>) {
+        if let Some((serial, right)) = terminal::grid_click(button) {
+            self.0.vault.take_to(host, player, pos, serial, right);
+        } else if let Some(slot) = crate::terminal_ui::upgrade_click(button) {
+            self.0.vault.remove_plate(host, player, pos, slot);
+        } else if button == CLEAR_GRID_BUTTON
+            && let Some(entity) = entity
+        {
+            self.0.vault.clear_grid(&*host, player, pos, entity);
+        }
+    }
+
+    /// A shift-click from the inventory goes straight into the store: the terminal has no input
+    /// slots to show. A stabilizer plate goes into an upgrade slot, one at a time.
+    fn quick_move(&self, host: &mut dyn ServerHost, pos: [i32; 3], slot: usize, container_slots: usize, stack: &mut crate::platform::QuickStack) -> Flow {
+        let Some(player) = host.players().acting_player().map(PlayerRef::uuid) else { return Flow::Cancel };
+        // A crafting grid cell goes into the store (the game crafts from the result itself).
+        if GRID.contains(&slot) {
+            self.0.vault.grid_to_store(&*host, player, pos, slot);
+            return Flow::Cancel;
+        }
+        if slot < container_slots {
+            return Flow::Continue;
+        }
+        // Horizon's hook can't empty the clicked slot (a stack holds at least one): the whole
+        // stack moves from the inventory after the player's tick. Menu slots run main inventory,
+        // hotbar.
+        let i = slot - container_slots;
+        let slot = if i < 27 { 9 + i } else { i - 27 };
+        let Some(stack) = crate::platform::quick_stack(stack) else { return Flow::Continue };
+        lock(&self.0.vault.moves).push((player, pos, slot, ItemResource::of(stack)));
+        Flow::Cancel
+    }
+}
+
 #[mod_api::horizon_part]
 impl BlockEntityPart for StorePart {
+    // #horizon-begin: Sunrise ticks every block entity with a tick hook, asks the menu's screen
+    // factory for its screen and the menu's Part for its buttons (sunrise/platform.rs).
     fn block_entity_ticks(&self, _host: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
         event.ticks = true;
     }
 
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
-        let vault = &self.0.vault;
-        let emptied = vault.empty_grid_cells(&*host, event.pos, &mut event.entity);
-        if vault.refill_grid(&*host, event.pos, &mut event.entity) || emptied {
-            host.block_entity_sync(event.pos);
-        }
-        if block_here(&*host, event.pos) == WORMHOLE {
-            vault.gate_tick(&*host, event.pos, &mut event.entity);
-            return;
-        }
-        let (notice, sync) = vault.tick(&*host, event.pos, &mut event.entity);
-        if let Some(notice) = notice {
-            tell(host, notice.player, say(notice.key, &[&notice.name]));
-        }
-        if sync {
-            host.block_entity_sync(event.pos);
-        }
+        crate::platform::with_block_entity(host, event.pos, &mut event.entity, |host, pos, entity| self.tick(host, pos, entity));
     }
 
-    fn block_entity_update_tag(&self, event: &mut BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
-        let mut tag = Compound::new();
-        if let Some(plates) = event.entity.nbt.get(&"plates".into()) {
-            tag.insert("plates".into(), plates.clone());
-        }
-        Some(tag)
-    }
-
-    fn block_entity_submit(&self, host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
-        if event.block != ACTUATOR {
-            return;
-        }
-        let plates = match event.entity.nbt.get(&"plates".into()) {
-            Some(Tag::ByteArray(p)) => p.clone(),
-            _ => Vec::new(),
-        };
-        draw_projection(host, &mut *event.draw, &plates);
-    }
-
-    fn block_entity_render_bounding_box(&self, _host: &dyn ClientHost, event: &mut BlockEntityRenderBoundingBoxEvent<'_>) {
-        if event.block == ACTUATOR {
-            // The glyphs circle under a block from the matrix's centre.
-            let b = &mut *event.bounds;
-            (b[0], b[2], b[3], b[5]) = (b[0].min(-0.5), b[2].min(-0.5), b[3].max(1.5), b[5].max(1.5));
-            b[4] = b[4].max(2.8);
-        }
-    }
-
-    // #horizon-begin: Sunrise asks the menu's Part for its screen (sunrise/platform.rs).
     fn screen(&self, _host: &dyn Host, _event: &mut ScreenEvent<'_>) -> Option<Screen> {
         Some(self.0.ui.screen())
     }
@@ -1437,38 +1452,54 @@ impl BlockEntityPart for StorePart {
     fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut ScreenTooltipEvent<'_>) {
         self.0.ui.tooltip(host, event.at, event.data, event.lines);
     }
-    // #horizon-end
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
-        let (player, pos, button) = (event.context.player, event.context.pos, event.context.id);
-        if let Some((serial, right)) = terminal::grid_click(button) {
-            self.0.vault.take_to(host, player, pos, serial, right);
-        } else if let Some(slot) = crate::terminal_ui::upgrade_click(button) {
-            self.0.vault.remove_plate(host, player, pos, slot);
-        } else if button == CLEAR_GRID_BUTTON {
-            self.0.vault.clear_grid(&*host, player, pos, &mut event.entity);
-        }
+        let c = event.context;
+        self.press(host, c.player, c.pos, c.id, Some(&mut event.entity));
     }
 
     fn menu_quick_move(&self, host: &mut dyn ServerHost, event: &mut MenuQuickMoveEvent<'_>) -> Flow {
-        // A shift-click from the inventory goes straight into the store: the terminal has no input
-        // slots to show. A stabilizer plate goes into an upgrade slot, one at a time.
-        let Some(player) = host.players().acting_player().map(PlayerRef::uuid) else { return Flow::Cancel };
-        // A crafting grid cell goes into the store (the game crafts from the result itself).
-        if GRID.contains(&event.slot) {
-            self.0.vault.grid_to_store(&*host, player, event.pos, event.slot);
-            return Flow::Cancel;
+        self.quick_move(host, event.pos, event.slot, event.container_slots, &mut *event.stack)
+    }
+    // #horizon-end
+    // #sunrise-begin
+    // fn block_entity_tick(&self, event: &mut BlockEntityTickEvent<'_>) {
+    //     crate::platform::with_block_entity(&mut event.subject, |host, pos, entity| self.tick(host, pos, entity));
+    // }
+    //
+    // fn menu_quick_move(&self, event: &mut MenuQuickMoveEvent<'_>) -> Flow {
+    //     let (slot, container_slots, stack) = (event.slot, event.container_slots, &mut *event.stack);
+    //     crate::platform::with_block_entity(&mut event.subject, |host, pos, _| self.quick_move(host, pos, slot, container_slots, stack))
+    //         .unwrap_or(Flow::Continue)
+    // }
+    // #sunrise-end
+
+    fn block_entity_update_tag(&self, event: &mut BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        let mut tag = Compound::new();
+        if let Some(plates) = crate::platform::saved(&event.entity).get(&"plates".into()) {
+            tag.insert("plates".into(), plates.clone());
         }
-        if event.slot < event.container_slots {
-            return Flow::Continue;
+        Some(tag)
+    }
+
+    fn block_entity_submit(&self, host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+        if event.block != ACTUATOR {
+            return;
         }
-        // The hook can't empty the clicked slot (a stack holds at least one): the whole stack
-        // moves from the inventory after the player's tick. Menu slots run main inventory, hotbar.
-        let i = event.slot - event.container_slots;
-        let slot = if i < 27 { 9 + i } else { i - 27 };
-        let Some(stack) = crate::platform::quick_stack(&mut *event.stack) else { return Flow::Continue };
-        lock(&self.0.vault.moves).push((player, event.pos, slot, ItemResource::of(stack)));
-        Flow::Cancel
+        let plates = match crate::platform::saved(&event.entity).get(&"plates".into()) {
+            Some(Tag::ByteArray(p)) => p.clone(),
+            _ => Vec::new(),
+        };
+        draw_projection(host, &mut *event.draw, &plates);
+    }
+
+    fn block_entity_render_bounding_box(&self, _host: &dyn ClientHost, event: &mut BlockEntityRenderBoundingBoxEvent<'_>) {
+        if event.block == ACTUATOR {
+            // The glyphs circle under a block from the matrix's centre.
+            let b = &mut *event.bounds;
+            (b[0], b[2], b[3], b[5]) = (b[0].min(-0.5), b[2].min(-0.5), b[3].max(1.5), b[5].max(1.5));
+            b[4] = b[4].max(2.8);
+        }
     }
 }
 
@@ -1529,9 +1560,14 @@ impl ItemPart for GateItem {
         Some(InteractionResult::SuccessServer)
     }
 
+    // #horizon-begin: Sunrise's event has a second lifetime.
     fn tooltip(&self, _host: &dyn ClientHost, event: &mut TooltipEvent<'_>) {
+    // #horizon-end
+    // #sunrise-begin
+    // fn tooltip(&self, _host: &dyn ClientHost, event: &mut TooltipEvent<'_, '_>) {
+    // #sunrise-end
         if let Some((_, name)) = linked(event.stack) {
-            event.lines.push((say("storage.occultism.linked_to", &[&name]), 0xFF8E6CC0));
+            let _ = event.lines.push((say("storage.occultism.linked_to", &[&name]), 0xFF8E6CC0));
         }
     }
 }
@@ -1548,9 +1584,14 @@ impl ItemPart for CoreItem {
         None
     }
 
+    // #horizon-begin: Sunrise's event has a second lifetime.
     fn tooltip(&self, _host: &dyn ClientHost, event: &mut TooltipEvent<'_>) {
+    // #horizon-end
+    // #sunrise-begin
+    // fn tooltip(&self, _host: &dyn ClientHost, event: &mut TooltipEvent<'_, '_>) {
+    // #sunrise-end
         if let Some((_, name, _)) = carried(event.stack) {
-            event.lines.push((say("storage.occultism.bound", &[&name]), 0xFF8E6CC0));
+            let _ = event.lines.push((say("storage.occultism.bound", &[&name]), 0xFF8E6CC0));
         }
     }
 }

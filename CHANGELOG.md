@@ -8,7 +8,19 @@ version adds features and a patch version fixes them. The version lives in `VERS
 
 ## [Unreleased]
 
-## [0.13.1-alpha.1] - 2026-11-24
+## [0.13.2-alpha.1] - 2026-12-08
+
+For Sunrise's reworked mod API: the same port, built for Sunrise Dev 2026-12-02 (`814d486`).
+Nothing changes in play on either.
+
+### Changed
+- Sunrise: pinned to Dev 2026-12-02 (`814d486`) and its signed SDK. Sunrise no longer publishes
+  Nightlies; the previous pin, Nightly 2026-11-20 (`9425651`), was 13,650 commits behind. Its
+  block-entity ticks, menus, screens, attachments, particles, loot and tooltip lists are new; the
+  shared code reaches each through `platform`, so the Horizon package is built from the same source
+  as before.
+- Horizon: no change in play; still pinned to Nightly 2026-11-21 (`8f83e5c`).
+
 
 From the Horizon registry's review of 0.13.0-alpha.1: the server checks who may capture, release,
 build and offer.
@@ -722,7 +734,8 @@ but not yet balanced or finished. Pipes can feed a store but not pull from it ye
   tier gates and ingot rule; 15 unit tests of the rules; the content mod generated from an
   Occultism checkout; native glue (not yet compiled); the in-game test plan.
 
-[Unreleased]: v0.13.1-alpha.1...HEAD
+[Unreleased]: v0.13.2-alpha.1...HEAD
+[0.13.2-alpha.1]: v0.13.1-alpha.1...v0.13.2-alpha.1
 [0.13.1-alpha.1]: v0.13.0-alpha.1...v0.13.1-alpha.1
 [0.13.0-alpha.1]: v0.12.2-alpha.1...v0.13.0-alpha.1
 [0.12.2-alpha.1]: v0.12.1-alpha.1...v0.12.2-alpha.1

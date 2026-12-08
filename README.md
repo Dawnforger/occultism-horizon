@@ -77,10 +77,12 @@ and `python3 tools/make_sunrise.py` writes `mod-sunrise/`, the Sunrise one, from
 `sunrise-mod.toml`, the `sunrise-mod-api` crate, `data/occultism/sunrise/` for content declarations
 and Sunrise's attribute names). Where the two APIs differ, the shared code calls `src/platform/`:
 `mod/src/platform/horizon.rs` for Horizon, and `sunrise/platform.rs` (kept outside `mod/`, so the Horizon
-package doesn't carry it) for Sunrise, with the same names in both; hooks only
-Horizon has sit between `// #horizon-begin` and `// #horizon-end`, which the script leaves out.
-Then `cd mod-sunrise && cargo sunrise-mod build` packs `occultism.smod`, pinned to Sunrise Nightly
-2026-11-20 (`9425651`).
+package doesn't carry it) for Sunrise, with the same names in both. Hooks only Horizon has sit
+between `// #horizon-begin` and `// #horizon-end`, which the script leaves out; Sunrise's form of a
+hook whose signature differs sits beside it between `// #sunrise-begin` and `// #sunrise-end`, as
+commented-out lines the script uncomments.
+Then `cd mod-sunrise && cargo sunrise-mod build` packs `occultism.smod`, pinned to Sunrise Dev
+2026-12-02 (`814d486`), built with that SDK's own `cargo sunrise-mod`.
 
 Sunrise's registry lists a native mod for a Nightly by its source: the `sunrise` branch, which holds
 `mod-sunrise/` as generated, and which players' launchers build. At each release,

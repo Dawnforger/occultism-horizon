@@ -98,7 +98,7 @@ impl State {
                 let mut nbt = Compound::new();
                 nbt.insert("Item".into(), Tag::Compound(item));
                 nbt.insert("PickupDelay".into(), Tag::Short(10));
-                host.summon(dimension, "minecraft:item", at, nbt)
+                crate::platform::summon(host, dimension, "minecraft:item", at, nbt)
             });
             if dropped.is_none() {
                 // No item entity (an unloaded spot): the Core goes straight to the caster.
@@ -165,10 +165,44 @@ fn items(r: &mut dyn Registrar, ids: &[&str]) -> Vec<ItemKey> {
     ids.iter().map(|id| r.item_key(id)).collect()
 }
 
+impl Occultism {
+    /// What a broken block or a killed creature drops, as Occultism changes it.
+    fn drops(&self, host: &mut dyn ServerHost, context: &LootDrops<'_>, drops: &mut Vec<ItemStack>) {
+        let sight = context.player.map(|p| rites::sight(&*host, p)).unwrap_or_default();
+        self.s.rites.silver_ore_drops(&*host, context, sight, drops);
+        self.s.rites.oak_log_drops(&*host, context, sight, drops);
+        self.s.spirit_fire.drops(&*host, context, drops);
+        // A creature killed with a butcher knife gives more (Occultism's possessed ones as themselves).
+        if let (Some((id, kind)), Some(weapon)) = (context.entity, context.weapon) {
+            let kind = self.s.rites.possessed(id).unwrap_or(spirits::kind(kind));
+            let extra = self.s.butcher.extra(&*host, kind, weapon);
+            drops.extend(extra);
+        }
+        let Some((pos, _)) = context.block else { return };
+        // A Core leaving the world carries its store; the store sleeps until it's placed again.
+        if let Some(core) = drops.iter_mut().find(|s| game::id(&*host, s) == CORE)
+            && let Some((carrying, name)) = self.s.vault.unanchor(&*host, context.dimension, pos)
+        {
+            *core = carrying;
+            if let Some(player) = context.player {
+                tell(host, player, say("storage.occultism.dormant", &[&name]));
+            }
+        }
+        // A wormhole leaving the world keeps its link.
+        if let Some(gate) = drops.iter_mut().find(|s| game::id(&*host, s) == WORMHOLE)
+            && let Some((id, name)) = self.s.vault.gate_removed(&*host, context.dimension, pos)
+        {
+            vault::set_link(gate, &id, &name);
+        }
+    }
+}
+
 #[mod_api::horizon_mod]
 impl Hooks for Occultism {
     fn register(&self, r: &mut dyn Registrar, _cx: &RegistrationContext) {
         let s = &self.s;
+        // First: Sunrise issues the attachment keys the Parts below keep their state under.
+        platform::register(r, s);
         particles::request(r);
         // Occultism's own recipe files, read whole through recipes_of_type: each type is its own
         // raw serializer, as the files name it. An unregistered one refuses every recipe.
@@ -246,15 +280,11 @@ impl Hooks for Occultism {
         for (kind, _) in workers::KINDS {
             let _ = r.entity_part_with_state(kind, workers::WorkerPart(s.clone()));
         }
-        platform::register(r, s);
     }
 
     fn component_types(&self, _context: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        event.types.push(vault::STORE_COMPONENT.to_string());
-        event.types.push(vault::LINK_COMPONENT.to_string());
-        event.types.push(mineshaft::MINER_COMPONENT.to_string());
-        event.types.push(ritual::SPIRIT_COMPONENT.to_string());
-        event.types.push(workers::CALLING_COMPONENT.to_string());
+        let ids = [vault::STORE_COMPONENT, vault::LINK_COMPONENT, mineshaft::MINER_COMPONENT, ritual::SPIRIT_COMPONENT, workers::CALLING_COMPONENT];
+        platform::component_types(event, &ids);
     }
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
@@ -348,24 +378,25 @@ impl Hooks for Occultism {
 
     /// However a spirit comes (a ritual, `/summon`, a spawn egg), it gets its sun-proof head item.
     fn entity_join_level(&self, host: &mut dyn ServerHost, event: &mut EntityJoinLevelEvent<'_>) -> Flow {
+        let id = platform::joining(event);
         let kind = spirits::kind(event.kind);
         if kind == "minecraft:blaze" {
-            game::lock(&self.s.blazes).insert(event.entity as i32);
+            game::lock(&self.s.blazes).insert(id as i32);
         }
         if workers::is_worker(kind) {
-            self.s.workers.joined(host, event.entity, kind);
+            self.s.workers.joined(host, id, kind);
         }
         // A possessed or wild creature from disk: what it is, from its tags. (A ritual's own is
         // noted as it summons it, before its tags are set.)
         if event.loaded_from_disk
             && spirits::may_be_possessed(kind)
-            && let Some(tags) = host.entity(event.entity).and_then(|e| e.tags(&*host))
+            && let Some(tags) = host.entity(id).and_then(|e| platform::entity_tags(e, &*host))
         {
-            self.s.rites.joined(event.entity, &tags);
+            self.s.rites.joined(id, &tags);
         }
         if !event.loaded_from_disk
             && let Some(extra) = spirits::summon_nbt(kind)
-            && let Some(entity) = host.entity(event.entity)
+            && let Some(entity) = host.entity(id)
         {
             let mut nbt = Compound::new();
             for (k, v) in extra {
@@ -386,16 +417,25 @@ impl Hooks for Occultism {
         if matches!(host, HostSide::Server(_)) && self.s.workers.mutes(&event.sound.to_string(), event.position) { Flow::Cancel } else { Flow::Continue }
     }
 
+    // #horizon-begin: Sunrise takes such geometry in its own hook, before the world's passes.
     fn render_level_stage(&self, host: &dyn ClientHost, event: &mut RenderLevelStageEvent<'_>) {
-        self.s.preview.draw(host, event);
+        if event.stage == RenderLevelStage::AfterLevel {
+            self.s.preview.draw(host, &mut *event.draw);
+        }
     }
+    // #horizon-end
+    // #sunrise-begin
+    // fn submit_custom_geometry(&self, host: &dyn ClientHost, event: &mut SubmitCustomGeometryEvent<'_>) {
+    //     self.s.preview.draw(host, &mut *event.draw);
+    // }
+    // #sunrise-end
 
     fn register_particle_providers(&self, _context: &RegistrationContext, event: &mut RegisterParticleProvidersEvent<'_>) {
         particles::register_providers(event);
     }
 
     fn register_layer_definitions(&self, _context: &RegistrationContext, event: &mut RegisterLayerDefinitionsEvent<'_>) {
-        event.layers.extend(spirit_model::layers());
+        platform::layers(event, spirit_model::layers());
     }
 
     /// A spirit is drawn as Occultism draws it, not as the zombie it is underneath.
@@ -460,9 +500,18 @@ impl Hooks for Occultism {
     }
 
     /// A death may be a running ritual's sacrifice.
+    // #horizon-begin: Sunrise tells both sides.
     fn entity_leave_level(&self, _host: &mut dyn ServerHost, event: &mut EntityLeaveLevelEvent<'_>) {
         self.s.rites.left(event.entity);
     }
+    // #horizon-end
+    // #sunrise-begin
+    // fn entity_leave_level(&self, host: HostSide, event: &mut EntityLeaveLevelEvent<'_>) {
+    //     if matches!(host, HostSide::Server(_)) {
+    //         self.s.rites.left(event.entity);
+    //     }
+    // }
+    // #sunrise-end
 
     /// Eating a paste costs two of its uses, not the paste.
     fn living_entity_use_item_finish(&self, host: HostSide, event: &mut LivingEntityUseItemFinishEvent<'_>) {
@@ -479,7 +528,7 @@ impl Hooks for Occultism {
     fn living_incoming_damage(&self, level: &mut platform::DamageHost<'_>, event: &mut LivingIncomingDamageEvent<'_>) -> Flow {
         let Some((minions, n)) = u32::try_from(event.entity).ok().and_then(|e| self.s.rites.shield(e)) else { return Flow::Continue };
         let left = (1.0 - minions.len() as f32 / n).max(0.0);
-        event.container.set_new_damage(event.container.new_damage() * left);
+        let _ = event.container.set_new_damage(event.container.new_damage() * left);
         self.s.rites.glow(minions);
         let _ = level;
         Flow::Continue
@@ -500,7 +549,7 @@ impl Hooks for Occultism {
         let Some(entity) = host.entity(event.entity) else { return Flow::Continue };
         let (Some(at), Some(level)) = (entity.block_position(&*host), entity.level(&*host)) else { return Flow::Continue };
         let causing = u32::try_from(event.source.causing).ok().filter(|c| *c != 0).and_then(|c| host.entity(c));
-        let causing = causing.and_then(|c| c.kind(&*host)).map(|k| k.id(&*host));
+        let causing = causing.and_then(|c| c.kind(&*host)).map(|k| platform::entity_type_name(&*host, k));
         let by_player = ritual::killed_by_player(causing.as_deref(), event.source.damage_type);
         let dimension = level.dimension_id().to_string();
         self.s.rites.death(&*host, &dimension, at, spirits::kind(event.kind), by_player);
@@ -532,9 +581,10 @@ impl Hooks for Occultism {
 
     /// A book of binding, or what a ritual bound to its spirit, names the spirit.
     fn item_tooltip(&self, host: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {
-        if let Some(name) = rites::spirit_name(event.stack) {
-            let key = format!("item.{}.tooltip", game::id(host, event.stack).replace(':', "."));
-            event.lines.push((game::say(&key, &[&name]), 0xFFFFAA00));
+        let Some(stack) = platform::tooltip_stack(event) else { return };
+        if let Some(name) = rites::spirit_name(&stack) {
+            let key = format!("item.{}.tooltip", game::id(host, &stack).replace(':', "."));
+            platform::tooltip_line(event, game::say(&key, &[&name]), 0xFFFFAA00);
         }
     }
 
@@ -548,7 +598,7 @@ impl Hooks for Occultism {
 
     fn player_container_close(&self, _host: &mut dyn ServerHost, event: &mut PlayerContainerCloseEvent<'_>) {
         if crate::platform::closed_menu(event) == vault::MENU {
-            self.s.vault.unwatch(event.player);
+            self.s.vault.unwatch(crate::platform::closed_by(event));
         }
     }
 
@@ -651,6 +701,7 @@ impl Hooks for Occultism {
         Flow::Continue
     }
 
+    // #horizon-begin: Sunrise tells of a world closing as the server stopping.
     fn world_lifecycle(&self, host: &mut dyn ServerHost, event: &mut WorldLifecycleEvent<'_>) {
         match event.phase {
             WorldPhase::WorldCloseFinal => self.s.vault.close(&*host, true),
@@ -658,95 +709,94 @@ impl Hooks for Occultism {
             _ => {}
         }
     }
+    // #horizon-end
+    // #sunrise-begin
+    // fn server_stopping(&self, host: &mut dyn ServerHost, _event: &mut ServerStoppingEvent) {
+    //     self.s.vault.close(&*host, true);
+    // }
+    //
+    // fn server_stopped(&self, host: &mut dyn ServerHost, _event: &mut ServerStoppedEvent) {
+    //     self.s.vault.close(&*host, false);
+    // }
+    // #sunrise-end
 
     fn world_saved(&self, host: &mut dyn ServerHost, _event: &mut WorldSavedEvent) {
         self.s.vault.saved(&*host);
     }
 
+    // #horizon-begin: Sunrise gives each command its own executor.
     fn register_commands(&self, _host: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
-        event.commands.push(Command::new("occultism trust <player:player>"));
-        event.commands.push(Command::new("occultism untrust <player:player>"));
-        event.commands.push(Command::new("occultism trusted"));
+        for usage in COMMANDS {
+            event.commands.push(Command::new(usage));
+        }
     }
 
     fn run_mod_command(&self, host: &mut dyn ServerHost, event: &mut RunModCommandEvent<'_>) -> Flow {
-        let words: Vec<&str> = event.command.literals.iter().map(String::as_str).collect();
-        if words.first() != Some(&"occultism") {
-            return Flow::Continue;
-        }
-        let CommandSource::Player { player: owner, .. } = event.source else { return Flow::Cancel };
-        let owner = owner.uuid();
-        let line = match words.as_slice() {
-            ["occultism", verb @ ("trust" | "untrust")] => {
-                let Some(CommandArgumentValue::Player(player)) = event.command.argument("player") else { return Flow::Cancel };
-                let name = player.name(&*host).unwrap_or_default();
-                match self.s.vault.trust(&*host, owner, player.uuid(), *verb == "trust") {
-                    Ok(store) => say(&format!("storage.occultism.{verb}ed"), &[&name, &store]),
-                    Err(key) => say(key, &[]),
+        match run_command(&self.s, host, event.source, event.command) {
+            None => Flow::Continue,
+            Some(line) => {
+                if let Some(line) = line {
+                    let _ = host.commands().feedback(line);
                 }
+                Flow::Cancel
             }
-            ["occultism", "trusted"] => match self.s.vault.trusted(&*host, owner) {
-                None => say("storage.occultism.trust.none", &[]),
-                Some((store, list)) => {
-                    let names: Vec<String> = list
-                        .iter()
-                        .map(|u| host.player(*u).and_then(|p| p.name(&*host)).unwrap_or_else(|| format!("{u:032x}")))
-                        .collect();
-                    let names = if names.is_empty() { "-".to_string() } else { names.join(", ") };
-                    say("storage.occultism.trust.list", &[&store, &names])
-                }
-            },
-            _ => return Flow::Continue,
-        };
-        let _ = host.commands().feedback(line);
-        Flow::Cancel
+        }
     }
+    // #horizon-end
+    // #sunrise-begin
+    // fn register_commands(&self, _host: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
+    //     for usage in COMMANDS {
+    //         let s = self.s.clone();
+    //         event.commands.push(Command::new(usage).executes(move |host, source, command| {
+    //             if let Some(Some(line)) = run_command(&s, host, source, command) {
+    //                 let _ = host.commands().feedback(line, false);
+    //             }
+    //             Ok(1)
+    //         }));
+    //     }
+    // }
+    // #sunrise-end
 
+    // #horizon-begin: Sunrise's event has a second lifetime.
     fn loot_drops(&self, host: &mut dyn ServerHost, event: &mut LootDropsEvent<'_>) {
+    // #horizon-end
+    // #sunrise-begin
+    // fn loot_drops(&self, host: &mut dyn ServerHost, event: &mut LootDropsEvent<'_, '_>) {
+    // #sunrise-end
         let context = event.context;
-        let sight = context.player.map(|p| rites::sight(&*host, p)).unwrap_or_default();
-        self.s.rites.silver_ore_drops(&*host, context, sight, event.drops);
-        self.s.rites.oak_log_drops(&*host, context, sight, event.drops);
-        self.s.spirit_fire.drops(&*host, context, event.drops);
-        // A creature killed with a butcher knife gives more (Occultism's possessed ones as themselves).
-        if let (Some((id, kind)), Some(weapon)) = (context.entity, context.weapon) {
-            let kind = self.s.rites.possessed(id).unwrap_or(spirits::kind(kind));
-            let extra = self.s.butcher.extra(&*host, kind, weapon);
-            event.drops.extend(extra);
-        }
-        let Some((pos, _)) = context.block else { return };
-        // A Core leaving the world carries its store; the store sleeps until it's placed again.
-        if let Some(core) = event.drops.iter_mut().find(|s| game::id(&*host, s) == CORE)
-            && let Some((carrying, name)) = self.s.vault.unanchor(&*host, context.dimension, pos)
-        {
-            *core = carrying;
-            if let Some(player) = context.player {
-                tell(host, player, say("storage.occultism.dormant", &[&name]));
-            }
-        }
-        // A wormhole leaving the world keeps its link.
-        if let Some(gate) = event.drops.iter_mut().find(|s| game::id(&*host, s) == WORMHOLE)
-            && let Some((id, name)) = self.s.vault.gate_removed(&*host, context.dimension, pos)
-        {
-            vault::set_link(gate, &id, &name);
-        }
+        platform::with_drops(&mut *event.drops, |drops| self.drops(host, context, drops));
     }
 
+    // #horizon-begin: Sunrise lends the client host mutably.
     fn screen_mouse_scrolled_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow {
+    // #horizon-end
+    // #sunrise-begin
+    // fn screen_mouse_scrolled_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow {
+    // #sunrise-end
         if self.s.book.is_open() {
             return self.s.book.scroll(host, event.screen, event.scroll);
         }
         self.s.ui.scroll(event.screen, event.scroll[1])
     }
 
+    // #horizon-begin: Sunrise lends the client host mutably.
     fn screen_key_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
+    // #horizon-end
+    // #sunrise-begin
+    // fn screen_key_pressed_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
+    // #sunrise-end
         if self.s.book.is_open() {
             return self.s.book.key(host, event.screen, event.key);
         }
         self.s.ui.key(event.screen, event.key)
     }
 
+    // #horizon-begin: Sunrise lends the client host mutably.
     fn screen_char_typed_pre(&self, _host: &dyn ClientHost, event: &mut ScreenCharTypedPreEvent<'_>) -> Flow {
+    // #horizon-end
+    // #sunrise-begin
+    // fn screen_char_typed_pre(&self, _host: &mut dyn ClientHost, event: &mut ScreenCharTypedPreEvent<'_>) -> Flow {
+    // #sunrise-end
         self.s.ui.typed(event.screen, event.c)
     }
 
@@ -763,10 +813,52 @@ impl Hooks for Occultism {
         self.s.ui.draw_remote(host, &mut *event.draw, event.screen);
     }
 
+    // #horizon-begin: Sunrise lends the client host mutably.
     fn screen_mouse_button_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+    // #horizon-end
+    // #sunrise-begin
+    // fn screen_mouse_button_pressed_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+    // #sunrise-end
         if self.s.book.is_open() {
             return self.s.book.press(host, event.screen, event.button);
         }
         self.s.ui.remote_press(event.screen, event.button)
     }
+}
+
+/// The port's commands: who may use a player's store.
+const COMMANDS: [&str; 3] = ["occultism trust <player:player>", "occultism untrust <player:player>", "occultism trusted"];
+
+/// Runs one of [`COMMANDS`]: None when it isn't ours, else the line to tell its player (none
+/// for a refused one).
+fn run_command(s: &State, host: &mut dyn ServerHost, source: &CommandSource, command: &CommandInvocation) -> Option<Option<Text>> {
+    let words: Vec<&str> = command.literals.iter().map(String::as_str).collect();
+    if words.first() != Some(&"occultism") {
+        return None;
+    }
+    let CommandSource::Player { player: owner, .. } = source else { return Some(None) };
+    let owner = owner.uuid();
+    let line = match words.as_slice() {
+        ["occultism", verb @ ("trust" | "untrust")] => {
+            let Some(CommandArgumentValue::Player(player)) = command.argument("player") else { return Some(None) };
+            let name = player.name(&*host).unwrap_or_default();
+            match s.vault.trust(&*host, owner, player.uuid(), *verb == "trust") {
+                Ok(store) => say(&format!("storage.occultism.{verb}ed"), &[&name, &store]),
+                Err(key) => say(key, &[]),
+            }
+        }
+        ["occultism", "trusted"] => match s.vault.trusted(&*host, owner) {
+            None => say("storage.occultism.trust.none", &[]),
+            Some((store, list)) => {
+                let names: Vec<String> = list
+                    .iter()
+                    .map(|u| host.player(*u).and_then(|p| p.name(&*host)).map(String::from).unwrap_or_else(|| format!("{u:032x}")))
+                    .collect();
+                let names = if names.is_empty() { "-".to_string() } else { names.join(", ") };
+                say("storage.occultism.trust.list", &[&store, &names])
+            }
+        },
+        _ => return None,
+    };
+    Some(Some(line))
 }

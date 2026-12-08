@@ -23,9 +23,9 @@ static NAMES: OnceLock<Names> = OnceLock::new();
 fn names(host: &dyn Host) -> &'static Names {
     NAMES.get_or_init(|| {
         let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-        let items: HashMap<ItemKey, &'static str> = host.item_keys().into_iter().map(|k| (k, leak(k.id(host)))).collect();
+        let items: HashMap<ItemKey, &'static str> = host.item_keys().into_iter().map(|k| (k, leak(crate::platform::item_name(host, k)))).collect();
         let item_keys = items.iter().map(|(k, n)| (*n, *k)).collect();
-        let blocks = host.block_keys().into_iter().map(|k| (k, leak(k.id(host)))).collect();
+        let blocks = host.block_keys().into_iter().map(|k| (k, leak(crate::platform::block_name(host, k)))).collect();
         Names { items, item_keys, blocks }
     })
 }
@@ -129,7 +129,7 @@ pub fn give(host: &mut dyn ServerHost, player: u128, stack: ItemStack) -> Option
     let Some(items) = entity.capability(host, &ENTITY_ITEMS, ()) else { return Some(stack) };
     let resource = ItemResource::of(&stack);
     let count = stack.count();
-    let went = host.transaction(|host, tx| Ok::<u32, ()>(items.insert_any(host, tx, &resource, count))).unwrap_or(0);
+    let went = host.transaction(|host, tx| Ok::<u32, ()>(crate::platform::insert_any(&*items, host, tx, &resource, count))).unwrap_or(0);
     resource.to_stack(count - went.min(count))
 }
 
@@ -138,7 +138,7 @@ pub fn insert(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], side: D
     let Some(items) = level.capability(host, &ITEMS, pos, Some(side)) else { return Some(stack) };
     let resource = ItemResource::of(&stack);
     let count = stack.count();
-    let went = host.transaction(|host, tx| Ok::<u32, ()>(items.insert_any(host, tx, &resource, count))).unwrap_or(0);
+    let went = host.transaction(|host, tx| Ok::<u32, ()>(crate::platform::insert_any(&*items, host, tx, &resource, count))).unwrap_or(0);
     resource.to_stack(count - went.min(count))
 }
 
@@ -146,7 +146,7 @@ pub fn insert(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], side: D
 pub fn extract(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], side: Direction, slot: usize, count: u32) -> Option<ItemStack> {
     let items = level.capability(host, &ITEMS, pos, Some(side))?;
     let resource = items.resource(host, slot)?;
-    let came = host.transaction(|host, tx| Ok::<u32, ()>(items.extract(host, tx, slot, &resource, count))).unwrap_or(0);
+    let came = host.transaction(|host, tx| Ok::<u32, ()>(crate::platform::extract_at(&*items, host, tx, slot, &resource, count))).unwrap_or(0);
     resource.to_stack(came)
 }
 
@@ -159,7 +159,7 @@ pub fn living(host: &dyn Host, player: u128) -> Option<LivingRef> {
 /// One of what `player` holds in `hand` taken from them (none in creative). Whether they had it.
 pub fn use_one(host: &mut dyn ServerHost, player: u128, hand: Hand) -> bool {
     let Some(living) = living(host, player) else { return false };
-    let Some(held) = living.hand_item(host, hand) else { return false };
+    let Some(held) = crate::platform::hand_item(living, host, hand) else { return false };
     if host.player(player).and_then(|p| p.is_creative(host)) == Some(true) {
         return true;
     }

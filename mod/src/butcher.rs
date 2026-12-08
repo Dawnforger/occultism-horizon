@@ -30,7 +30,7 @@ impl Butcher {
         if let Some(d) = cache.as_ref() {
             return d.clone();
         }
-        let file = Identifier::parse(DROPS).ok().and_then(|id| host.resource(PackType::ServerData, &id));
+        let file = Identifier::parse(DROPS).ok().and_then(|id| crate::platform::resource(host, PackType::ServerData, &id));
         let parsed = Arc::new(file.map(|b| parse(&b)).unwrap_or_default());
         *cache = Some(parsed.clone());
         parsed

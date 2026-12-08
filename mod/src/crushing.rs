@@ -80,7 +80,7 @@ impl Crushing {
 
 /// An ingredient's items, in the game's order, from a recipe file's JSON.
 pub fn ingredient(host: &dyn Host, json: &serde_json::Value) -> Option<Vec<String>> {
-    Some(host.recipe_ingredient(&json.to_string()).ok()??.order)
+    Some(host.recipe_ingredient(&json.to_string()).ok()??.order.clone())
 }
 
 /// A result's item, from a recipe file's JSON (`{"id": ...}`).

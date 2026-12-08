@@ -127,10 +127,8 @@ impl Preview {
         }
     }
 
-    pub fn draw(&self, host: &dyn ClientHost, event: &mut RenderLevelStageEvent<'_>) {
-        if event.stage != RenderLevelStage::AfterLevel {
-            return;
-        }
+    /// The preview, drawn into the world once a frame.
+    pub fn draw(&self, host: &dyn ClientHost, draw: &mut dyn WorldDrawContext) {
         let mut guard = lock(&self.shown);
         let Some(shown) = guard.as_mut() else { return };
         let Some(level) = host.level(host.dimension()) else { return };
@@ -176,8 +174,8 @@ impl Preview {
             *guard = None;
             return;
         }
-        let _ = event.draw.quads(&quads);
-        let _ = event.draw.lines(&lines);
+        let _ = draw.quads(&quads);
+        let _ = draw.lines(&lines);
     }
 }
 

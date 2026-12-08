@@ -498,3 +498,27 @@ Nightly 2026-11-21 (`8f83e5c`) and mixins `e59da90`, the build the launcher comp
 | Trinity gem on a wolf, wild, tamed by another UUID or by the player | Not captured, any of them: the wolf's own click comes first (no message); another player's pet is refused in code either way |
 | Release on a block outside the world border, then inside | Pass: outside, nothing (the game refuses the click); inside, the pig comes out |
 | Ritual satchels | Not played: their build request now only answers that they can't build yet |
+
+## Results: 0.13.2-alpha.1, Sunrise's reworked mod API (2026-12-08)
+
+The shared code now reaches Sunrise `814d486`'s new block-entity, menu, screen, attachment, particle,
+loot and tooltip APIs through `platform`. Played on Sunrise Dev 2026-12-02 (`814d486`) with launcher
+1.4.1, in `OccultismTest`.
+
+| Check | Result |
+|---|---|
+| Logic tests | 72 pass |
+| `cargo sunrise-mod build` (the SDK's own tool) | Pass, no warnings |
+| Launcher 1.4.1 `native-build` on `dev-2026-12-02-814d486` | Pass (`native-814d486-944122e78f6a`) |
+| Horizon: type check, then launcher 0.2.78 `native-build` on `8f83e5c` | Pass, no warnings (`native-8f83e5c-018bcc98270f`) |
+| `/occultism trusted` | Pass: "Open a store's terminal you own first." |
+| A sacrificial bowl placed, then a diamond put in by hand | Pass: its tick writes `shown` (empty, then the diamond), with `offered` and `offered_by` |
+| A storage actuator placed by hand, then opened | Pass: a store is made and named; the terminal draws as before |
+| Four diamonds shift-clicked into the terminal, then clicked back out | Pass: into the store (1% of types), then back to the inventory |
+| A dimensional mineshaft opened | Pass: its screen draws |
+| A foliot summoned | Pass: it carries the port's `look` attachment |
+| `/particle occultism:ritual_waiting` | Pass: gray smoke in random shades, drifting |
+| The game log | No errors from the mod. Four `c:` item tags don't bind (`c:ores`, `c:ores/iesnium`, `c:foods`, `c:ores_in_ground/netherrack`: a member is missing) |
+| Horizon `8f83e5c`: the same terminal check | Pass |
+| Horizon `8f83e5c`: a diamond clicked into a bowl in creative | The bowl stays empty, the same with the 0.13.1 build from before this change: not new |
+| A full ritual, spirits at work, loot changes, the book | Not played on `814d486` |

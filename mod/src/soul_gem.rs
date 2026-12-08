@@ -192,7 +192,12 @@ impl ItemPart for GemPart {
         Some(InteractionResult::Success)
     }
 
+    // #horizon-begin: Sunrise's event has a second lifetime.
     fn tooltip(&self, host: &dyn ClientHost, event: &mut TooltipEvent<'_>) {
+    // #horizon-end
+    // #sunrise-begin
+    // fn tooltip(&self, host: &dyn ClientHost, event: &mut TooltipEvent<'_, '_>) {
+    // #sunrise-end
         let gem = id(&*host, event.stack).replace(':', ".");
         let text = match held(event.stack) {
             Some((kind, _)) => {
@@ -209,7 +214,7 @@ impl ItemPart for GemPart {
                 l if l.starts_with("§7") => (0xFFAAAAAA, &l[3..]),
                 l => (0xFFAAAAAA, l),
             };
-            event.lines.push((Text::literal(line), colour));
+            let _ = event.lines.push((Text::literal(line), colour));
         }
     }
 }
