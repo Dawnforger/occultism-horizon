@@ -477,3 +477,16 @@ pub fn ticking_stack(host: &mut dyn ServerHost, event: &InventoryTickEvent<'_>) 
 pub fn work_key() -> &'static AttachmentKey<crate::workers::Work> {
     &KEYS.get().expect("occultism:work is registered with the mod").work
 }
+
+/// `ServerLevel.mayInteract`, as far as this SDK can tell it: the world border (Sunrise's mod API
+/// has no spawn-protection check yet, sunrise-org/sunrise#8009).
+pub fn may_interact(_player: PlayerRef, host: &dyn Host, pos: [i32; 3]) -> Option<bool> {
+    let border = here(host)?.world_border(host)?;
+    Some(crate::ritual::inside_border(border, pos))
+}
+
+/// Whether ritual satchels build circles: not until spawn protection can be checked per block.
+pub const SATCHEL_BUILDS: bool = false;
+
+/// The mod's id, as its manifest names it: what its own screens are opened and known by.
+pub const MOD_ID: &str = "occultism";
