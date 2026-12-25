@@ -321,3 +321,15 @@ pub fn clipped(draw: &mut dyn DrawContext, rect: [f32; 4], paint: &mut dyn FnMut
 pub fn ticking_stack(_host: &mut dyn ServerHost, event: &InventoryTickEvent<'_>) -> Option<ItemStack> {
     Some(event.stack.clone())
 }
+
+/// `ServerLevel.mayInteract`: whether `player` may change the block at `pos` in the level in
+/// place (spawn protection and the world border).
+pub fn may_interact(player: PlayerRef, host: &dyn Host, pos: [i32; 3]) -> Option<bool> {
+    player.may_interact(host, pos)
+}
+
+/// Whether ritual satchels build circles: each block they write is checked with [`may_interact`].
+pub const SATCHEL_BUILDS: bool = true;
+
+/// The mod's id, as its manifest names it: what its own screens are opened and known by.
+pub const MOD_ID: &str = "occultism_horizon";

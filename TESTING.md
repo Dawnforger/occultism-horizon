@@ -522,3 +522,26 @@ loot and tooltip APIs through `platform`. Played on Sunrise Dev 2026-12-02 (`814
 | Horizon `8f83e5c`: the same terminal check | Pass |
 | Horizon `8f83e5c`: a diamond clicked into a bowl in creative | The bowl stays empty, the same with the 0.13.1 build from before this change: not new |
 | A full ritual, spirits at work, loot changes, the book | Not played on `814d486` |
+
+## Results: 0.14.0-alpha.1, Minecraft 26.4.1 and the review's last points (2026-12-25)
+
+Horizon Nightly 2026-12-25 (`0342a42`, Minecraft 26.4.1), launcher 0.2.131, `cargo horizon-mod` built
+from that Nightly's source; in `parity1`, in survival unless noted.
+
+| Check | Result |
+|---|---|
+| Logic tests | 72 pass |
+| `cargo horizon-mod build` on `0342a42` | Pass, no warnings; no code changes were needed for the new SDK |
+| Launcher 0.2.131 `native-build` | Pass |
+| The mod's content on 26.4.1 | Loads with no warnings from the mod; items give, `/occultism trusted` answers |
+| Trinity gem on a pig, then released on a block's top | Pass: captured; released in the space above the block clicked |
+| Trinity gem on an armor stand | Not played: `horizon-ctl` neither lists nor aims at armor stands |
+| A diamond offered to a bowl by hand | Pass: it stays, with `offered` (the exact stack) and `offered_by` |
+| The bowl's stack replaced by command with a named diamond | Pass: the record goes |
+| Before the fix: the same offer | The game repeated the held use, which took the item straight back (also on 0.13.1) |
+| A ritual with command-filled bowls | Pass: "The sacrificial bowls don't hold what this ritual needs." |
+| The same bowls emptied and filled by hand, then the ritual (Summon Foliot Smelter) | Pass: the ritual takes all three and summons a foliot |
+| The Dictionary of Spirits | Pass after a fix (it didn't open: the mod screen's id) |
+| Show Hedyrin's Lure in the world, anchor it, then the second satchel | Pass: 12 white glyphs built in survival (the only chalk the inventory held) |
+| Spawn protection | Not played: single player has none; the checks call the game's own `may_interact` |
+| Sunrise `814d486`: the package builds, a diamond offered to a bowl by hand | Pass: it stays, with `offered_by` |

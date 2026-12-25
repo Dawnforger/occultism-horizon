@@ -8,6 +8,39 @@ version adds features and a patch version fixes them. The version lives in `VERS
 
 ## [Unreleased]
 
+## [0.14.0-alpha.1] - 2026-12-25
+
+Horizon moves to Minecraft 26.4.1, and the Horizon registry's last review of 0.13.1-alpha.1 is
+answered. Sunrise keeps its pin (Dev 2026-12-02, `814d486`, Minecraft 26.3).
+
+### Added
+- Ritual satchels build circles again on Horizon. Each block they write is checked as a placed one:
+  the player may build there and may change that block (`may_interact`: spawn protection and the
+  world border), which Horizon's mod API has had since horizon-rust/horizon#22068. On Sunrise they
+  still say they can't build yet: its mod API can't check spawn protection (sunrise-org/sunrise#8009).
+
+### Security
+- Soul gems capture only where the player may change the creature's block (spawn protection, the
+  world border), and never an armor stand. They release only into the block the server checked
+  for the click, where the player may also change it.
+- A bowl's record of who offered its item is bound to the exact stack offered: any other stack in
+  the bowl (a hopper's swap, a command, the same item with another name) ends the record, and an
+  offer that doesn't show up in the bowl within a few ticks lapses. A ritual takes from a bowl only
+  while its caster is online, may build and may change that block.
+
+### Fixed
+- On Horizon the Dictionary of Spirits and an Accessor's remote terminal open again: a mod's own
+  screen is opened by the mod's id, `occultism_horizon` there, not `occultism`.
+- An item offered to a bowl stays in it when the game repeats the use of a held click: the same
+  player's use within half a second doesn't take it straight back, and one click queues one offer.
+- A bowl's tick writes its block entity only to change it, so it can't undo an item put in by a
+  click in the same tick.
+
+### Changed
+- Horizon: pinned to Nightly 2026-12-25 (`0342a42`), Minecraft 26.4.1, horizon-mixins `4b21053`,
+  launcher 0.2.131 or newer. The SDK no longer carries `cargo horizon-mod`; build it from that
+  Nightly's source.
+
 ## [0.13.2-alpha.1] - 2026-12-08
 
 For Sunrise's reworked mod API: the same port, built for Sunrise Dev 2026-12-02 (`814d486`).
@@ -734,7 +767,8 @@ but not yet balanced or finished. Pipes can feed a store but not pull from it ye
   tier gates and ingot rule; 15 unit tests of the rules; the content mod generated from an
   Occultism checkout; native glue (not yet compiled); the in-game test plan.
 
-[Unreleased]: v0.13.2-alpha.1...HEAD
+[Unreleased]: v0.14.0-alpha.1...HEAD
+[0.14.0-alpha.1]: v0.13.2-alpha.1...v0.14.0-alpha.1
 [0.13.2-alpha.1]: v0.13.1-alpha.1...v0.13.2-alpha.1
 [0.13.1-alpha.1]: v0.13.0-alpha.1...v0.13.1-alpha.1
 [0.13.0-alpha.1]: v0.12.2-alpha.1...v0.13.0-alpha.1

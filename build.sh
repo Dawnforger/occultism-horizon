@@ -7,14 +7,14 @@
 #   3. the package, mod/ packed as occultism_horizon.hmod and checked as the registry checks it
 #   4. the native build: the launcher compiles mod/ against its prebuilt game
 #
-# Built on Horizon's mod API, pinned in mod/horizon-mod.toml's [native] to Nightly 2026-11-21
-# (8f83e5c), with that commit's cargo-horizon-mod.
+# Built on Horizon's mod API, pinned in mod/horizon-mod.toml's [native] to Nightly 2026-12-25
+# (0342a42), with that commit's cargo-horizon-mod.
 set -euo pipefail
 cd "$(dirname "$0")"
 HERE="$PWD"
-HORIZON_REV=8f83e5c85ae3b9a117f742e8d91170c5c9080a06
+HORIZON_REV=0342a42bd8279d6d5ba4b06ef6f3271b797f5667
 # The launcher's name for that build, whose prebuilt game and SDK the native build uses.
-NIGHTLY=nightly-2026-11-21-8f83e5c
+NIGHTLY=nightly-2026-12-25-0342a42
 WORK="$HERE/.work"
 LOG="$WORK/build.log"
 mkdir -p "$WORK"

@@ -681,10 +681,11 @@ class Tags:
             (e["id"] if isinstance(e, dict) else e).startswith("#minecraft:") for e in self.files.get(tag, []))
 
 
-# The Horizon build (Nightly 2026-11-21, whose game the launcher builds and plays the mod on) and
-# horizon-mixins commit the mod is pinned to.
-HORIZON = "8f83e5c85ae3b9a117f742e8d91170c5c9080a06"
-MIXINS = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+# The Horizon build (Nightly 2026-12-25, whose game the launcher builds and plays the mod on), its
+# game version and the horizon-mixins commit its SDK names.
+HORIZON = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+GAME = "26.4.1"
+MIXINS = "4b21053b491513f3991272cca1898e39889de06c"
 
 
 def main():
@@ -714,7 +715,7 @@ def main():
     (out / "horizon-mod.toml").write_text(
         f'''id = "{MOD}_horizon"
 name = "Occultism"
-version = "0.13.2-alpha.1"
+version = "0.14.0-alpha.1"
 description = "An unofficial alpha port to Horizon of Occultism by KliKli (https://github.com/klikli-dev), with their permission: ritual circles, spirits and their jobs, possessed creatures, the guide book, dimensional storage and the mineshaft. About 52.5% of Occultism is ported so far."
 authors = ["KliKli (https://github.com/klikli-dev), Occultism's creator", "Dawnforger (Horizon port)"]
 api = "0.2"
@@ -723,10 +724,10 @@ capabilities = ["registries"]
 # Its files and in-game ids keep Occultism's own namespace, so saved worlds carry over.
 namespaces = ["{MOD}"]
 
-# The Horizon build this is made for (Nightly 2026-11-18, whose signed SDK it compiles against)
+# The Horizon build this is made for (Nightly 2026-12-25, whose signed SDK it compiles against)
 # and the horizon-mixins commit its launcher pins. Move both forward deliberately, to a Nightly.
 [native]
-game = "26.3"
+game = "{GAME}"
 horizon = "{HORIZON}"
 mixins = "{MIXINS}"
 

@@ -40,7 +40,7 @@ creatures whole.
 | ![An afrit summoned in its circle](docs/screenshots/3-afrit-in-circle.jpg) | ![Occultism's spirits](docs/screenshots/4-spirits.jpg) |
 | An afrit summoned in its circle | The spirits |
 | ![A ritual page in the Dictionary of Spirits](docs/screenshots/5-book-ritual-page.jpg) | ![A circle preview placed in the world](docs/screenshots/6-circle-preview.jpg) |
-| A ritual page in the Dictionary of Spirits | A circle preview (the satchels don't build it yet) |
+| A ritual page in the Dictionary of Spirits | A circle preview, which a ritual satchel builds (on Horizon) |
 | ![The storage terminal](docs/screenshots/7-storage-terminal.jpg) | ![A storage Actuator, a stable wormhole and a dimensional mineshaft](docs/screenshots/8-storage-and-mineshaft.jpg) |
 | The storage terminal | A storage Actuator, a stable wormhole and a dimensional mineshaft |
 
@@ -49,8 +49,8 @@ creatures whole.
 0.13.1-alpha.1 is a work-in-progress alpha: expect rough edges and keep backups of your worlds.
 
 It is one file, `occultism_horizon-0.13.1-alpha.1.hmod`: the native code and the content (blocks,
-items, recipes, textures) together, on Horizon's mod API. It is built for Horizon Nightly 2026-11-21
-(`8f83e5c`) and its signed mod SDK, with launcher 0.2.78 or newer.
+items, recipes, textures) together, on Horizon's mod API. It is built for Horizon Nightly 2026-12-25
+(`0342a42`, Minecraft 26.4.1) and its signed mod SDK, with launcher 0.2.131 or newer.
 
 - **From the launcher's registry:** the port is listed as **Occultism**, id `occultism_horizon`
   (the registry's `occultism` is a separate port by AdLf0208; the two can't be turned on together).

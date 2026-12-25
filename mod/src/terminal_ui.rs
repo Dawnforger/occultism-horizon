@@ -94,7 +94,7 @@ fn plate_gives(tier: i32) -> Option<(u32, u64)> {
     (with != base).then(|| (with.types - base.types, with.total - base.total))
 }
 /// The native mod's id, which names its own screen.
-pub const MOD_ID: &str = "occultism";
+pub const MOD_ID: &str = crate::platform::MOD_ID;
 /// How often a changing store re-sorts the grid: a big store's sort is a few milliseconds.
 const RESORT: Duration = Duration::from_millis(200);
 

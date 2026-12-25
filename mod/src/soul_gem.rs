@@ -75,7 +75,16 @@ pub fn capture(host: &mut dyn ServerHost, hand: Hand, entity: i32, kind: &str, s
     if kind == "minecraft:player" || living.and_then(|l| l.alive(&*host)) != Some(true) {
         return None;
     }
-    if host.player(player).and_then(|p| p.may_build(&*host)) != Some(true) {
+    // A player who may build, and may change the block the creature stands in (spawn protection,
+    // the world border).
+    let actor = host.player(player)?;
+    let at = creature.block_position(&*host)?;
+    if actor.may_build(&*host) != Some(true) || crate::platform::may_interact(actor, &*host, at) != Some(true) {
+        return Some(InteractionResult::Fail);
+    }
+    // Armor stands stay where they are: a decoration, not a creature.
+    if kind == "minecraft:armor_stand" {
+        tell(host, player, game::say("item.occultism.soul_gem.message.protected", &[]));
         return Some(InteractionResult::Fail);
     }
     // Someone else's pet, or a creature a command or map made invulnerable, stays.
@@ -142,9 +151,12 @@ impl ItemPart for GemPart {
         let here = game::block_name(&*host, level.block(&*host, event.pos));
         let open = crate::ritual::AIR.contains(&here) || matches!(here, "minecraft:short_grass" | "minecraft:fern" | "minecraft:snow");
         let at = if open { event.pos } else { [event.pos[0] + event.face[0], event.pos[1] + event.face[1], event.pos[2] + event.face[2]] };
-        // A player who may build, using the gem where they may, into an open place inside the border.
+        // A player who may build, using the gem where they may and changing that block as they may
+        // (spawn protection, the world border), into an open place there.
         let allowed = host.player(player).is_some_and(|p| {
-            p.may_build(&*host) == Some(true) && p.may_use_item_at(&*host, at, face(event.face), event.stack) == Some(true)
+            p.may_build(&*host) == Some(true)
+                && p.may_use_item_at(&*host, at, face(event.face), event.stack) == Some(true)
+                && crate::platform::may_interact(p, &*host, at) == Some(true)
         });
         if !allowed {
             return Some(InteractionResult::Fail);

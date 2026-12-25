@@ -25,6 +25,9 @@ OUT = ROOT / "mod-sunrise"
 # The Sunrise build this is made for (Dev 2026-12-02, whose signed SDK it compiles against).
 # Move it forward deliberately, to a Dev build with an SDK release, as horizon-mod.toml's pin.
 SUNRISE = "814d486a73389a36d02a4e5b1e04e43edd13a439"
+# That build's game version and the horizon-mixins commit its SDK names, which differ from Horizon's.
+SUNRISE_GAME = "26.3"
+SUNRISE_MIXINS = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 # Kept between runs: the fetched SDK and the build output.
 KEEP = {".sunrise", "target", "Cargo.lock"}
 
@@ -42,6 +45,8 @@ def replace_once(text, old, new, what):
 def manifest(text):
     """horizon-mod.toml as sunrise-mod.toml: the same mod, pinned to a Sunrise build."""
     text = re.sub(r'(?m)^horizon = "[0-9a-f]{40}"$', f'sunrise = "{SUNRISE}"', text)
+    text = re.sub(r'(?m)^game = "[0-9.]+"$', f'game = "{SUNRISE_GAME}"', text)
+    text = re.sub(r'(?m)^mixins = "[0-9a-f]{40}"$', f'mixins = "{SUNRISE_MIXINS}"', text)
     if f'sunrise = "{SUNRISE}"' not in text:
         die("horizon-mod.toml has no [native] horizon pin")
     text = re.sub(r"(?m)^# The Horizon build this is made for.*\n(# .*\n)*",

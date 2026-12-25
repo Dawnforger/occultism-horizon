@@ -39,14 +39,15 @@ pub fn golden_speed(block: &str) -> Option<u32> {
 }
 /// How many satchel builds a player may have waiting for their next tick.
 const MAX_PENDING_BUILDS: usize = 4;
-/// Whether ritual satchels build. Off at this SDK pin: a build comes from the client and writes
-/// blocks the server never checked the player may change (spawn protection), which this SDK can't
-/// ask (the Horizon registry's review of 0.13.0-alpha.1).
-const SATCHEL_BUILDS: bool = false;
-/// A sacrificial bowl's record of who put its item in, and which item: a ritual takes only what its
-/// own caster offered, the one player the game checked may use that bowl.
+/// A sacrificial bowl's record of who put its item in, and the exact stack they put in: a ritual
+/// takes only what its own caster offered, the one player the game checked may use that bowl, and
+/// only while the bowl still holds that stack.
 const OFFERED_BY: &str = "offered_by";
 const OFFERED: &str = "offered";
+/// How many of a bowl's ticks an offer waits to show in the bowl before it lapses.
+const OFFER_TICKS: u8 = 4;
+/// How long after an offer the same player's use doesn't take it back: a held use repeats.
+const OFFER_SETTLES: std::time::Duration = std::time::Duration::from_millis(500);
 pub const GLYPH_PREFIX: &str = "occultism:chalk_glyph_";
 pub const RITUAL_TYPE: &str = "occultism:ritual";
 pub const PENTACLES: &str = "occultism:pentacles.json";
@@ -83,8 +84,12 @@ pub struct Rites {
     bowls: Mutex<HashMap<Place, Option<String>>>,
     /// The player who put each loaded bowl's item in, as the bowl records it.
     owners: Mutex<HashMap<Place, u128>>,
-    /// Bowls a player just put an item in, for the bowl's next tick to record.
-    offered: Mutex<HashMap<Place, u128>>,
+    /// Bowls a player just put an item in, and the stack they put in, for the bowl's next tick to
+    /// record if it still holds it.
+    offered: Mutex<HashMap<Place, (u128, Compound, u8)>>,
+    /// When each bowl last took a player's offer, and whose: a repeated use from the same click
+    /// (the game repeats a held use) doesn't take it straight back.
+    took: Mutex<HashMap<Place, (u128, std::time::Instant)>>,
     /// Rituals a player started on a golden bowl, for its next tick: the ritual and the caster.
     pending: Mutex<HashMap<Place, (String, u128)>>,
     /// Golden bowls running a ritual.
@@ -328,7 +333,16 @@ impl Rites {
             tell(host, player, "busy");
             return Some(InteractionResult::Success);
         }
+        // The game may ask twice for one click (Nightly 2026-12-25): an offer already waiting for this
+        // bowl is the answer, not a second offer, nor taking the first back.
+        if lock(&self.offers).iter().any(|o| o.place == key) {
+            return Some(InteractionResult::Success);
+        }
         let content = lock(&self.bowls).get(&key).cloned().flatten();
+        let just_offered = lock(&self.took).get(&key).is_some_and(|(who, at)| *who == player && at.elapsed() < OFFER_SETTLES);
+        if content.is_some() && just_offered {
+            return Some(InteractionResult::Success);
+        }
         if content.is_some() {
             // An empty or a full hand takes the bowl's item back.
             if let Some(stack) = game::extract(host, level, click.pos, Direction::Up, 0, 64)
@@ -400,6 +414,7 @@ impl Rites {
             let Some(level) = host.level(dimension) else { continue };
             // The stack goes in as it is: a repair's worn tool, a named book, an Actuator's store.
             let Some(one) = offer.resource.to_stack(1) else { continue };
+            let Some(exact) = one.to_nbt(&*host) else { continue };
             let in_hand = game::living(&*host, player).and_then(|l| crate::platform::hand_item(l, &*host, offer.hand)).is_some_and(|h| ItemResource::of(&h) == offer.resource);
             let slot = if in_hand {
                 None
@@ -427,7 +442,8 @@ impl Rites {
             }
             lock(&self.bowls).insert(offer.place.clone(), Some(offer.item.clone()));
             lock(&self.owners).insert(offer.place.clone(), player);
-            lock(&self.offered).insert(offer.place.clone(), player);
+            lock(&self.offered).insert(offer.place.clone(), (player, exact, OFFER_TICKS));
+            lock(&self.took).insert(offer.place.clone(), (player, std::time::Instant::now()));
             if let Some(id) = offer.ritual {
                 let rituals = self.rituals(&*host);
                 lock(&self.pending).insert(offer.place, (id.clone(), player));
@@ -682,7 +698,7 @@ impl Rites {
             *all = others;
             mine
         };
-        if !SATCHEL_BUILDS {
+        if !crate::platform::SATCHEL_BUILDS {
             if !builds.is_empty() {
                 satchel_says(host, player, "cannot_build_yet");
             }
@@ -721,6 +737,10 @@ impl Rites {
                 }
                 let pos = at(build.anchor, ritual::rotate(*offset, build.rotation));
                 if (!build.all && pos != build.target) || !ritual::inside_border(border, pos) {
+                    continue;
+                }
+                // Each block as a placed one is checked: the player may change it (spawn protection).
+                if crate::platform::may_interact(me, &*host, pos) != Some(true) {
                     continue;
                 }
                 let here = block(&*host, level, pos);
@@ -845,23 +865,43 @@ impl Rites {
 
     /// A sacrificial bowl's tick: remember what it holds, and who put it in. A player's offer marks
     /// the item as theirs; anything else that changes it (a hopper, a ritual taking it) unmarks it.
+    /// A bowl's tick: what it holds, for rituals, and who offered it. Reads first and writes the
+    /// block entity only to change it: Horizon writes a tick's whole copy back once it is borrowed
+    /// for writing, which would undo a stack a player's click put in during the same tick.
     fn bowl_tick(&self, host: &dyn Host, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>) {
-        let item = entity.items.first().cloned().flatten().map(|s| id(&*host, &s).to_string());
+        let stack = entity.items.first().cloned().flatten();
+        let item = stack.as_ref().map(|s| id(&*host, s).to_string());
+        let exact = stack.as_ref().and_then(|s| s.to_nbt(&*host));
         let key = (host.dimension().to_string(), pos);
-        let nbt = &mut entity.nbt;
-        let offered = lock(&self.offered).remove(&key);
-        match (offered, &item) {
-            (Some(who), Some(item)) => {
-                nbt.insert(OFFERED_BY.into(), Tag::String(format!("{who:032x}").as_str().into()));
-                nbt.insert(OFFERED.into(), Tag::String(item.as_str().into()));
+        let recorded = match entity.nbt.get(&OFFERED.into()) {
+            Some(Tag::Compound(recorded)) => Some(recorded.clone()),
+            _ => None,
+        };
+        // A pending offer waits until the bowl shows a stack: then it counts only if the bowl holds
+        // exactly what was offered (a hopper may have swapped it).
+        let offer = {
+            let mut offered = lock(&self.offered);
+            match (offered.get_mut(&key), &exact) {
+                (Some(_), Some(now)) => offered.remove(&key).filter(|(_, offer, _)| offer == now),
+                (Some((_, _, left)), None) => {
+                    *left = left.saturating_sub(1);
+                    if *left == 0 {
+                        offered.remove(&key);
+                    }
+                    None
+                }
+                _ => None,
             }
-            _ if game::text(nbt, OFFERED) != item => {
-                nbt.remove(&OFFERED_BY.into());
-                nbt.remove(&OFFERED.into());
-            }
-            _ => {}
+        };
+        if let Some((who, offer, _)) = offer {
+            entity.nbt.insert(OFFERED_BY.into(), Tag::String(format!("{who:032x}").as_str().into()));
+            entity.nbt.insert(OFFERED.into(), Tag::Compound(offer));
+        } else if recorded.is_some() && recorded != exact {
+            // Any change to the bowl's stack ends its record: a hopper's, a command's or a ritual's.
+            entity.nbt.remove(&OFFERED_BY.into());
+            entity.nbt.remove(&OFFERED.into());
         }
-        match game::text(nbt, OFFERED_BY).and_then(|h| u128::from_str_radix(&h, 16).ok()) {
+        match game::text(&entity.nbt, OFFERED_BY).and_then(|h| u128::from_str_radix(&h, 16).ok()) {
             Some(who) => lock(&self.owners).insert(key.clone(), who),
             None => lock(&self.owners).remove(&key),
         };
@@ -914,7 +954,15 @@ impl Rites {
                     Step::Take(i) => {
                         let bowls = pentacles.get(&r.pentacle).map(|p| self.bowls_near(&*host, level, pos, p, caster)).unwrap_or_default();
                         let contents: Vec<Option<String>> = bowls.iter().map(|(_, i)| i.clone()).collect();
+                        // The caster must still be allowed at that bowl now: online, building, and
+                        // allowed to change it (spawn protection, the world border).
+                        let allowed = |host: &dyn ServerHost, b: [i32; 3]| {
+                            caster.and_then(|c| host.player(c)).is_some_and(|p| {
+                                p.may_build(host) == Some(true) && crate::platform::may_interact(p, host, b) == Some(true)
+                            })
+                        };
                         let took = ritual::bowl_for(&r.ingredients[i], &contents)
+                            .filter(|&b| allowed(&*host, bowls[b].0))
                             .and_then(|b| game::extract(host, level, bowls[b].0, Direction::Up, 0, 1).map(|stack| (bowls[b].0, stack)));
                         match took {
                             Some((b, stack)) => {
@@ -1142,7 +1190,7 @@ impl BowlPart {
         // Clients draw the bowl's item, turning faster while a ritual runs.
         let active = entity.nbt.get(&"ritual".into()).is_some();
         let now = shown(&*host, entity.items.first().and_then(Option::as_ref), active);
-        show(host, pos, &mut entity.nbt, now);
+        show(host, pos, entity, now);
     }
 }
 
@@ -1180,10 +1228,11 @@ fn shown(host: &dyn Host, item: Option<&ItemStack>, active: bool) -> Compound {
     tag
 }
 
-/// Keeps `shown` in the block entity's data, and tells clients when it changes.
-fn show(host: &mut dyn ServerHost, pos: [i32; 3], nbt: &mut Compound, now: Compound) {
-    if nbt.get(&"shown".into()) != Some(&Tag::Compound(now.clone())) {
-        nbt.insert("shown".into(), Tag::Compound(now));
+/// Keeps `shown` in the block entity's data, and tells clients when it changes (written only then,
+/// as `bowl_tick` says why).
+fn show(host: &mut dyn ServerHost, pos: [i32; 3], entity: &mut crate::platform::BlockEntity<'_>, now: Compound) {
+    if entity.nbt.get(&"shown".into()) != Some(&Tag::Compound(now.clone())) {
+        entity.nbt.insert("shown".into(), Tag::Compound(now));
         crate::platform::sync(host, pos);
     }
 }
