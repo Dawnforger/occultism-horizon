@@ -14,6 +14,8 @@ pub mod fire;
 pub mod logic;
 pub mod mining;
 pub mod network;
+pub mod recolour;
+mod recolour_data;
 pub mod ritual;
 pub mod spirit_model;
 pub mod spirits;
@@ -49,6 +51,22 @@ use mod_api::*;
 use rites::{BOWLS, GOLDEN_BOWLS};
 use std::sync::Arc;
 use vault::{ACCESSOR, ACTUATOR, CORE, WORMHOLE};
+
+/// The type of this mod's entry in Minecraft's block and item atlases (tools/recolour.py writes them).
+const RECOLOUR: &str = "occultism:recolour";
+
+/// The sprites of `atlas` made from Minecraft's textures, which `read` gives as the player has them.
+fn recoloured(atlas: &Identifier, read: impl Fn(String) -> Option<Vec<u8>>) -> Vec<SpriteSourceOutput> {
+    let folder = if atlas.path() == "items" { "item/" } else { "block/" };
+    let picture = |path: String| read(path).as_deref().and_then(recolour::read_png);
+    let made = recolour_data::RECOLOURS.iter().filter(|r| r.name.starts_with(folder)).filter_map(|r| {
+        let base = picture(format!("minecraft:textures/{}.png", r.base))?;
+        let own = if r.own { picture(format!("occultism:textures/{}.png", r.name)) } else { None };
+        let recolour::Picture { width, height, rgba } = recolour::make(&base, r.swap, own.as_ref());
+        Some(SpriteSourceOutput::Pixels { sprite: Identifier::parse(&format!("occultism:{}", r.name)).ok()?, width, height, rgba })
+    });
+    made.collect()
+}
 
 /// Everything the mod keeps between hooks, shared with its Parts.
 #[derive(Default)]
@@ -419,6 +437,17 @@ impl Hooks for Occultism {
 
     fn submit_custom_geometry(&self, host: &dyn ClientHost, event: &mut SubmitCustomGeometryEvent<'_>) {
         self.s.preview.draw(host, &mut *event.draw);
+    }
+
+    // The textures made from Minecraft's (recolour.rs): this mod's entry in the block and item atlases.
+    fn register_sprite_sources(&self, _context: &RegistrationContext, event: &mut RegisterSpriteSourcesEvent<'_>) {
+        let Ok(id) = Identifier::parse(RECOLOUR) else { return };
+        event.register(id, |input| {
+            Ok(recoloured(input.atlas, |path: String| {
+                let (namespace, path) = path.split_once(':')?;
+                input.resources.read(&format!("assets/{namespace}/{path}"))
+            }))
+        });
     }
 
     fn register_particle_providers(&self, _context: &RegistrationContext, event: &mut RegisterParticleProvidersEvent<'_>) {

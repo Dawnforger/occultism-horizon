@@ -2,27 +2,42 @@
   "layers": {
     "horse_body": [
       {
-        "texture": "occultism:attuned_crystal"
+        "texture": "minecraft:iron",
+        "dyeable": {
+          "color_when_undyed": 16312831
+        }
       }
     ],
     "humanoid": [
       {
-        "texture": "occultism:attuned_crystal"
+        "texture": "minecraft:iron",
+        "dyeable": {
+          "color_when_undyed": 16312831
+        }
       }
     ],
     "humanoid_baby": [
       {
-        "texture": "occultism:attuned_crystal"
+        "texture": "minecraft:iron",
+        "dyeable": {
+          "color_when_undyed": 16312831
+        }
       }
     ],
     "humanoid_leggings": [
       {
-        "texture": "occultism:attuned_crystal"
+        "texture": "minecraft:iron",
+        "dyeable": {
+          "color_when_undyed": 16312831
+        }
       }
     ],
     "nautilus_body": [
       {
-        "texture": "occultism:attuned_crystal"
+        "texture": "minecraft:iron",
+        "dyeable": {
+          "color_when_undyed": 16312831
+        }
       }
     ]
   }
