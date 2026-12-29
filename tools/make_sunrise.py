@@ -132,9 +132,13 @@ def main():
     (OUT / "sunrise-mod.toml").write_text(manifest((SRC / "horizon-mod.toml").read_text()))
     (OUT / "Cargo.toml").write_text(cargo((SRC / "Cargo.toml").read_text()))
     for rs in (OUT / "src").rglob("*.rs"):
-        rs.write_text(strip_horizon_only(source(rs.read_text()), rs.relative_to(OUT)))
+        rs.write_text(strip_horizon_only(source(rs.read_text()), rs.relative_to(OUT)).replace(
+            '"occultism_horizon:recolour"', '"occultism:recolour"'))
     (OUT / "src" / "platform" / "horizon.rs").unlink()
     shutil.copy2(ROOT / "sunrise" / "platform.rs", OUT / "src" / "platform" / "sunrise.rs")
+    # The atlases name the mod's own source by its id there.
+    for atlas in (OUT / "assets" / "minecraft" / "atlases").glob("*.json"):
+        atlas.write_text(replace_once(atlas.read_text(), "occultism_horizon:recolour", "occultism:recolour", atlas.name))
     # Content declarations: data/<id>/horizon/ is data/<id>/sunrise/ there.
     for declared in (OUT / "data").glob("*/horizon"):
         declared.rename(declared.with_name("sunrise"))

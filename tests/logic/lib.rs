@@ -1230,3 +1230,66 @@ mod fire_tests {
         assert!(split(0, 64).is_empty());
     }
 }
+
+#[path = "../../mod/src/recolour.rs"]
+pub mod recolour;
+
+#[cfg(test)]
+mod recolour_tests {
+    use super::recolour::*;
+
+    /// 4 by 2 pixels of a 2-bit palette whose last colour is clear, the second row stored as the first's difference.
+    const PALETTE: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 2, 2, 3, 0, 0, 0, 2, 198, 149, 240, 0, 0, 0, 12, 80, 76, 84, 69, 10, 20, 30, 40, 50, 60, 70, 80, 90, 1, 2, 3, 134, 203, 242, 11, 0, 0, 0, 4, 116, 82, 78, 83, 255, 255, 255, 0, 64, 42, 169, 244, 0, 0, 0, 12, 73, 68, 65, 84, 120, 218, 99, 144, 102, 98, 0, 0, 0, 89, 0, 30, 230, 128, 128, 219, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+    /// 2 by 2 RGBA pixels, one row by the left pixel and one by Paeth's rule.
+    const RGBA: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0, 114, 182, 13, 36, 0, 0, 0, 24, 73, 68, 65, 84, 120, 218, 99, 100, 100, 98, 254, 207, 201, 201, 201, 192, 194, 0, 4, 140, 140, 140, 12, 0, 15, 229, 1, 41, 44, 141, 22, 253, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+
+    #[test]
+    fn a_png_reads_as_its_pixels() {
+        let p = read_png(PALETTE).unwrap();
+        assert_eq!((p.width, p.height), (4, 2));
+        let row = [10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 1, 2, 3, 0];
+        assert_eq!(p.rgba, [row, row].concat());
+        let p = read_png(RGBA).unwrap();
+        assert_eq!(p.rgba, [1, 2, 3, 255, 10, 11, 12, 255, 1, 2, 3, 255, 11, 12, 13, 255]);
+    }
+
+    #[test]
+    fn a_broken_png_is_refused() {
+        assert_eq!(read_png(b"not a picture"), None);
+        for end in 0..RGBA.len() - 12 {
+            assert_eq!(read_png(&RGBA[..end]), None, "cut at {end}");
+        }
+        for at in 0..RGBA.len() {
+            for value in [0, 1, 0x7F, 0xFF] {
+                let mut broken = RGBA.to_vec();
+                broken[at] = value;
+                read_png(&broken);
+            }
+        }
+    }
+
+    fn picture(width: u32, height: u32, pixels: &[[u8; 4]]) -> Picture {
+        Picture { width, height, rgba: pixels.concat() }
+    }
+
+    #[test]
+    fn colours_are_swapped_and_our_pixels_drawn_over() {
+        let swap = [(0x101010, 0xAA0000FF), (0xF0F0F0, 0x00BB00FF)];
+        let base = picture(2, 2, &[[16, 16, 16, 255], [240, 240, 240, 255], [230, 240, 250, 255], [16, 16, 16, 0]]);
+        // The third is a resource pack's colour, nearest the light one; the clear pixel stays clear.
+        let made = make(&base, &swap, None);
+        assert_eq!(made.rgba, [[0xAA, 0, 0, 255], [0, 0xBB, 0, 255], [0, 0xBB, 0, 255], [16, 16, 16, 0]].concat());
+        // Alpha 1 takes Minecraft's pixel away, 0 leaves it.
+        let own = picture(2, 2, &[[0, 0, 0, 1], [0; 4], [1, 2, 3, 255], [4, 5, 6, 255]]);
+        let made = make(&base, &swap, Some(&own));
+        assert_eq!(made.rgba, [[0; 4], [0, 0xBB, 0, 255], [1, 2, 3, 255], [4, 5, 6, 255]].concat());
+    }
+
+    #[test]
+    fn a_larger_or_moving_texture_gives_one_frame() {
+        let base = picture(2, 6, &[[7, 7, 7, 255]; 12]);
+        let made = make(&base, &[], Some(&picture(1, 1, &[[1, 1, 1, 255]])));
+        assert_eq!((made.width, made.height, made.rgba.len()), (2, 2, 16));
+        assert!(made.rgba.chunks(4).all(|p| p == [1, 1, 1, 255]));
+    }
+}

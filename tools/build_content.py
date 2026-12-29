@@ -715,7 +715,7 @@ def main():
     (out / "horizon-mod.toml").write_text(
         f'''id = "{MOD}_horizon"
 name = "Occultism"
-version = "0.14.0-alpha.1"
+version = "0.14.1-alpha.1"
 description = "An unofficial alpha port to Horizon of Occultism by KliKli (https://github.com/klikli-dev), with their permission: ritual circles, spirits and their jobs, possessed creatures, the guide book, dimensional storage and the mineshaft. About 52.5% of Occultism is ported so far."
 authors = ["KliKli (https://github.com/klikli-dev), Occultism's creator", "Dawnforger (Horizon port)"]
 api = "0.2"
@@ -2204,6 +2204,9 @@ mixins = "{MIXINS}"
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import build_book
     build_book.main(occ)
+    # Last, on all that was written: Minecraft's pictures stay out of the package.
+    import recolour
+    recolour.apply(out, read_png)
     print(f"  items: {len(items)} ({len(DUSTS)} dusts, {len(MATERIALS)} chalk materials, {len(CHALKS)} chalks and glyphs, ...)")
     print(f"  crushing recipes: {len(kept)} kept, {len(dropped)} need other mods' items")
     print(f"  Occultism recipes copied: {len(copied)}: " + ", ".join(copied))

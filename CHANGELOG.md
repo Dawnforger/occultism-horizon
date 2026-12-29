@@ -8,6 +8,20 @@ version adds features and a patch version fixes them. The version lives in `VERS
 
 ## [Unreleased]
 
+## [0.14.1-alpha.1] - 2026-12-29
+
+The packages carry no Minecraft pictures any more, also not recoloured, as the Horizon registry's
+review of 0.14.0-alpha.1 asked. Nothing else changes.
+
+### Changed
+- 67 of Occultism's block and item textures are one of Minecraft's in other colours. The packages now
+  have only the colours and Occultism's own pixels, and the mod makes the sprites from the player's own
+  textures when the game loads them. With Minecraft's textures they look as before; with a resource pack
+  they follow it. The spirit lantern and the spirit campfire's logs no longer flicker.
+- Worn silver and infused armour is Minecraft's iron armour under a tint, so it is a little plainer.
+- The spirit fires, the spirit campfire's flame, the flame that circles a bowl, the silver block and
+  polished otherstone and otherrock have new pictures, drawn for this port in Occultism's colours.
+
 ## [0.14.0-alpha.1] - 2026-12-25
 
 Horizon moves to Minecraft 26.4.1, and the Horizon registry's last review of 0.13.1-alpha.1 is

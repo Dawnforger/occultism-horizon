@@ -523,6 +523,21 @@ loot and tooltip APIs through `platform`. Played on Sunrise Dev 2026-12-02 (`814
 | Horizon `8f83e5c`: a diamond clicked into a bowl in creative | The bowl stays empty, the same with the 0.13.1 build from before this change: not new |
 | A full ritual, spirits at work, loot changes, the book | Not played on `814d486` |
 
+## Results: 0.14.1-alpha.1, textures made from the player's Minecraft (2026-12-29)
+
+Horizon Nightly 2026-12-25 (`0342a42`, Minecraft 26.4.1) and Sunrise Dev 2026-12-02 (`814d486`, Minecraft 26.3), single player.
+
+| Check | Result |
+|---|---|
+| The PNG reader (`mod/src/recolour.rs`) on every one of Minecraft 26.4.1's 4,010 textures | The same pixels as Pillow reads |
+| Occultism's recoloured textures as the mod makes them | All 67 pixel for pixel the same as Occultism's own (the first frame of the animated ones) |
+| The changed blocks on a wall, Horizon and Sunrise | All drawn, none missing; the four spirit fires tried and the spirit campfire move |
+| The changed items in the inventory and hotbar, Horizon and Sunrise | Those looked at are drawn as before |
+| Silver and infused armour on armour stands, Horizon | Drawn, as tinted iron |
+| F3+T (reload resources), Horizon | The same afterwards |
+
+Not looked at: the flame that circles a bowl in a ritual, horse and nautilus armour on their animals, a resource pack.
+
 ## Results: 0.14.0-alpha.1, Minecraft 26.4.1 and the review's last points (2026-12-25)
 
 Horizon Nightly 2026-12-25 (`0342a42`, Minecraft 26.4.1), launcher 0.2.131, `cargo horizon-mod` built
